@@ -49,6 +49,27 @@ public class SanPhamController {
     private  SanPhamChiTietRepository chiTietRepository;
     @Autowired
     private  HinhAnhRepository hinhAnhRepository;
+    @Autowired
+    private  com.example.datn.service.ThuocTinhService thuocTinhService;
+    @Autowired
+    private  com.example.datn.repository.ThuongHieuRepository thuongHieuRepository;
+    @Autowired
+    private  com.example.datn.service.GiaService giaService;
+    @Autowired
+    private  com.example.datn.repository.DanhMucRepository danhMucRepository;
+
+    /** id → tên thương hiệu / danh mục (bảng nhỏ, đọc 1 lần mỗi request) */
+    private Map<Integer, String> tenThuongHieuMap() {
+        Map<Integer, String> m = new HashMap<>();
+        thuongHieuRepository.findAll().forEach(t -> m.put(t.getId().intValue(), t.getTenThuongHieu()));
+        return m;
+    }
+
+    private Map<Integer, String> tenDanhMucMap() {
+        Map<Integer, String> m = new HashMap<>();
+        danhMucRepository.findAll().forEach(d -> m.put(d.getId().intValue(), d.getTenDanhMuc()));
+        return m;
+    }
 
     // ------------------------------------------------------------------ helper
 
@@ -89,6 +110,19 @@ public class SanPhamController {
         return ma;
     }
 
+    /** Giới tính: 0 nam, 1 nữ, 2 unisex, 3 trẻ em. Trả thông báo lỗi hoặc null. */
+    private String kiemTraGioiTinh(SanPhamDTO dto) {
+        Integer gt = dto.getGioiTinh();
+        if (gt != null && (gt < SanPhamEntity.GIOI_TINH_NAM || gt > SanPhamEntity.GIOI_TINH_TRE_EM)) {
+            return "Giới tính không hợp lệ (0 nam, 1 nữ, 2 unisex, 3 trẻ em)!";
+        }
+        return null;
+    }
+
+    private ResponseEntity<Map<String, Object>> badRequest(String message) {
+        return ResponseEntity.badRequest().body(Map.of("success", false, "message", message));
+    }
+
     private ResponseEntity<Map<String, Object>> notFound() {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
                 .body(Map.of("success", false, "message", "Không tìm thấy sản phẩm!"));
@@ -122,6 +156,8 @@ public class SanPhamController {
              @RequestParam(required = false)        Integer chatLieuId,
              @RequestParam(required = false)        Integer xuatXuId,
              @RequestParam(required = false)        Integer gioiTinh,
+             // Giá trị thuộc tính theo môn: ?giaTriId=3&giaTriId=9 (cùng thuộc tính = HOẶC, khác = VÀ)
+             @RequestParam(required = false)        List<Long> giaTriId,
              @RequestParam(required = false)        Integer mauSacId,
              @RequestParam(required = false)        Integer kichThuocId,
              @RequestParam(required = false)        BigDecimal minPrice,
@@ -132,6 +168,19 @@ public class SanPhamController {
 
          size = Math.min(Math.max(size, 1), 100);
          page = Math.max(page, 0);
+         // Lọc theo thuộc tính: tính trước tập sản phẩm khớp; không lọc → truyền [-1] kèm cờ false
+         Set<Integer> khopThuocTinh = thuocTinhService.sanPhamKhopGiaTri(giaTriId);
+         if (khopThuocTinh != null && khopThuocTinh.isEmpty()) {
+             Map<String, Object> rong = new LinkedHashMap<>();
+             rong.put("content", List.of());
+             rong.put("page", page);
+             rong.put("size", size);
+             rong.put("totalPages", 0);
+             rong.put("totalElements", 0);
+             return ResponseEntity.ok(rong);
+         }
+         boolean locThuocTinh = khopThuocTinh != null;
+         List<Long> spIds = locThuocTinh ? khopThuocTinh.stream().map(Integer::longValue).toList() : List.of(-1L);
          if (minPrice != null && maxPrice != null && minPrice.compareTo(maxPrice) > 0) {
              BigDecimal t = minPrice; minPrice = maxPrice; maxPrice = t;
          }
@@ -149,13 +198,13 @@ public class SanPhamController {
          if (thuongHieuId != null && thuongHieuId.size() > 1) {
              // Nhiều thương hiệu → dùng query IN
              idPage = sanPhamRepository.findPublicIdsMultiBrand(
-                     q.trim(), thuongHieuId, danhMucId, chatLieuId, xuatXuId, gioiTinh,
+                     q.trim(), thuongHieuId, danhMucId, chatLieuId, xuatXuId, gioiTinh, locThuocTinh, spIds,
                      mauSacId, kichThuocId, minPrice, maxPrice, onSale, inStock, pageable);
          } else {
              // 0 hoặc 1 thương hiệu → dùng query cũ (tương thích ngược)
              Integer singleBrand = (thuongHieuId != null && !thuongHieuId.isEmpty()) ? thuongHieuId.get(0) : null;
              idPage = sanPhamRepository.findPublicIds(
-                     q.trim(), singleBrand, danhMucId, chatLieuId, xuatXuId, gioiTinh,
+                     q.trim(), singleBrand, danhMucId, chatLieuId, xuatXuId, gioiTinh, locThuocTinh, spIds,
                      mauSacId, kichThuocId, minPrice, maxPrice, onSale, inStock, pageable);
          }
 
@@ -176,6 +225,8 @@ public class SanPhamController {
          }
 
          // 3) Ghép kết quả, giữ đúng thứ tự đã sort
+         Map<Integer, String> thMap = tenThuongHieuMap(), dmMap = tenDanhMucMap();
+         var saleMap = giaService.saleDangChay(spMap.keySet());
          List<Map<String, Object>> content = new ArrayList<>();
         for (Object rawId : ids) {
             Integer id = ((Number) rawId).intValue();
@@ -188,24 +239,13 @@ public class SanPhamController {
 
             var g = giaMap.get(id);
 
-            BigDecimal giaMin = g != null ? g.getGiaMin() : null;
-            BigDecimal giaGocMax = g != null ? g.getGiaGocMax() : null;
-
-            boolean coGiamGia = g != null
-                    && g.getSoBienTheGiamGia() != null
-                    && g.getSoBienTheGiamGia() > 0;
-
-            Integer phanTram = null;
-
-            if (coGiamGia && giaMin != null
-                    && giaGocMax != null
-                    && giaGocMax.signum() > 0) {
-
-                phanTram = giaGocMax.subtract(giaMin)
-                        .multiply(BigDecimal.valueOf(100))
-                        .divide(giaGocMax, 0, RoundingMode.HALF_UP)
-                        .intValue();
-            }
+            // Giá trên thẻ = giá bán thấp nhất; có sale đang chạy → giá sau sale + giá gạch = giá bán gốc
+            var sale = saleMap.get(sp.getId());
+            BigDecimal giaGocMin = g != null ? g.getGiaMin() : null;
+            BigDecimal giaMin = com.example.datn.service.GiaService.giaHieuLuc(giaGocMin, sale);
+            BigDecimal giaMaxSau = com.example.datn.service.GiaService.giaHieuLuc(g != null ? g.getGiaMax() : null, sale);
+            boolean coGiamGia = sale != null && giaGocMin != null && giaMin.compareTo(giaGocMin) < 0;
+            Integer phanTram = coGiamGia ? sale.phanTram(giaGocMin) : null;
 
              Map<String, Object> m = new LinkedHashMap<>();
              m.put("id", sp.getId());
@@ -213,13 +253,17 @@ public class SanPhamController {
              m.put("tenSanPham", sp.getTenSanPham());
              m.put("danhMucId", sp.getDanhMucId());
              m.put("thuongHieuId", sp.getThuongHieuId());
+             m.put("tenThuongHieu", thMap.get(sp.getThuongHieuId()));
+             m.put("tenDanhMuc", dmMap.get(sp.getDanhMucId()));
              m.put("xuatXuId", sp.getXuatXuId());
              m.put("chatLieuId", sp.getChatLieuId());
              m.put("gioiTinh", sp.getGioiTinh());
              m.put("giaMin", giaMin);                                   // "từ ... ₫"
-             m.put("giaMax", g != null ? g.getGiaMax() : null);
+             m.put("giaMax", giaMaxSau);
              m.put("giaBan", giaMin);                                   // tương thích code cũ dùng p.giaBan
-//             m.put("giaGoc", coGiamGia ? giaGocMax : null);
+             m.put("giaGoc", coGiamGia ? giaGocMin : null);           // giá gạch ngang (trước sale)
+             m.put("tenSale", sale != null ? sale.getTenChuongTrinh() : null);
+             m.put("saleKetThuc", sale != null ? sale.getNgayKetThuc() : null);
              m.put("coGiamGia", coGiamGia);
              m.put("phanTramGiam", phanTram);
              m.put("tongTonKho", g != null ? g.getTonKho() : 0L);
@@ -249,20 +293,20 @@ public class SanPhamController {
         }
 
         List<Map<String, Object>> content = new ArrayList<>();
+        Map<Integer, String> thMap = tenThuongHieuMap(), dmMap = tenDanhMucMap();
+        var saleMap = giaService.saleDangChay(spMap.keySet());
         for (Integer id : ids) {                       // giữ đúng thứ tự ids
             SanPhamEntity sp = spMap.get(id.longValue());
             if (sp == null) continue;
 
             var g = giaMap.get(id);
-            BigDecimal giaMin = g != null ? g.getGiaMin() : null;
-            BigDecimal giaGocMax = g != null ? g.getGiaGocMax() : null;
-            boolean coGiamGia = g != null && g.getSoBienTheGiamGia() != null && g.getSoBienTheGiamGia() > 0;
-
-            Integer phanTram = null;
-            if (coGiamGia && giaMin != null && giaGocMax != null && giaGocMax.signum() > 0) {
-                phanTram = giaGocMax.subtract(giaMin).multiply(BigDecimal.valueOf(100))
-                        .divide(giaGocMax, 0, RoundingMode.HALF_UP).intValue();
-            }
+            // Giá trên thẻ = giá bán thấp nhất; có sale đang chạy → giá sau sale + giá gạch = giá bán gốc
+            var sale = saleMap.get(sp.getId());
+            BigDecimal giaGocMin = g != null ? g.getGiaMin() : null;
+            BigDecimal giaMin = com.example.datn.service.GiaService.giaHieuLuc(giaGocMin, sale);
+            BigDecimal giaMaxSau = com.example.datn.service.GiaService.giaHieuLuc(g != null ? g.getGiaMax() : null, sale);
+            boolean coGiamGia = sale != null && giaGocMin != null && giaMin.compareTo(giaGocMin) < 0;
+            Integer phanTram = coGiamGia ? sale.phanTram(giaGocMin) : null;
 
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", sp.getId());
@@ -274,9 +318,10 @@ public class SanPhamController {
             m.put("chatLieuId", sp.getChatLieuId());
             m.put("gioiTinh", sp.getGioiTinh());
             m.put("giaMin", giaMin);
-            m.put("giaMax", g != null ? g.getGiaMax() : null);
+            m.put("giaMax", giaMaxSau);
             m.put("giaBan", giaMin);
-            m.put("giaGoc", coGiamGia ? giaGocMax : null);
+            m.put("giaGoc", coGiamGia ? giaGocMin : null);
+            m.put("tenSale", sale != null ? sale.getTenChuongTrinh() : null);
             m.put("coGiamGia", coGiamGia);
             m.put("phanTramGiam", phanTram);
             m.put("tongTonKho", g != null ? g.getTonKho() : 0L);
@@ -307,6 +352,7 @@ public class SanPhamController {
         if (ids.size() < limit) {
             Page<?> moiNhat = sanPhamRepository.findPublicIds(
                     "", null, null, null, null, null,
+                    false, List.of(-1L),   // không lọc thuộc tính
                     null, null, null, null,
                     false,   // onSale
                     true,    // inStock
@@ -424,7 +470,15 @@ public class SanPhamController {
     @GetMapping("/{id}")
     public ResponseEntity<?> getById(@PathVariable Integer id) {
         return sanPhamRepository.findByIdAndTrangThaiTrue(id)
-                .<ResponseEntity<?>>map(e -> ResponseEntity.ok(toDTO(e)))
+                .<ResponseEntity<?>>map(e -> {
+                    SanPhamDTO dto = toDTO(e);
+                    // Trang chi tiết cần tên thương hiệu / danh mục
+                    if (e.getThuongHieuId() != null) thuongHieuRepository.findById(e.getThuongHieuId().longValue())
+                            .ifPresent(t -> dto.setTenThuongHieu(t.getTenThuongHieu()));
+                    if (e.getDanhMucId() != null) danhMucRepository.findById(e.getDanhMucId().longValue())
+                            .ifPresent(d -> dto.setTenDanhMuc(d.getTenDanhMuc()));
+                    return ResponseEntity.ok(dto);
+                })
                 .orElseGet(this::notFound);
     }
 
@@ -433,7 +487,10 @@ public class SanPhamController {
     @PostMapping
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<?> create(@Valid @RequestBody SanPhamDTO dto) {
+        String loi = kiemTraGioiTinh(dto);
+        if (loi != null) return badRequest(loi);
         SanPhamEntity entity = SanPhamEntity.builder()
+                .gioiTinh(dto.getGioiTinh() != null ? dto.getGioiTinh() : SanPhamEntity.GIOI_TINH_UNISEX)
                 .maSanPham(generateMaSanPham())
                 .tenSanPham(dto.getTenSanPham().trim())
                 .danhMucId(dto.getDanhMucId())
@@ -456,7 +513,12 @@ public class SanPhamController {
     public ResponseEntity<?> update(@PathVariable Integer id, @Valid @RequestBody SanPhamDTO dto) {
         return sanPhamRepository.findById(id)
                 .<ResponseEntity<?>>map(entity -> {
+                    String loi = kiemTraGioiTinh(dto);
+                    if (loi != null) return badRequest(loi);
+                    Integer danhMucCu = entity.getDanhMucId();
                     entity.setTenSanPham(dto.getTenSanPham().trim());
+                    // Form luôn gửi giới tính → ghi thẳng
+                    entity.setGioiTinh(dto.getGioiTinh() != null ? dto.getGioiTinh() : SanPhamEntity.GIOI_TINH_UNISEX);
                     if (dto.getDanhMucId()    != null) entity.setDanhMucId(dto.getDanhMucId());
                     if (dto.getThuongHieuId() != null) entity.setThuongHieuId(dto.getThuongHieuId());
                     if (dto.getXuatXuId()     != null) entity.setXuatXuId(dto.getXuatXuId());
@@ -465,10 +527,30 @@ public class SanPhamController {
                     if (dto.getChatLieuId()    != null) entity.setChatLieuId(dto.getChatLieuId());
 
                     SanPhamEntity saved = sanPhamRepository.save(entity);
+                    // Đổi môn → bỏ thuộc tính riêng của môn cũ (vd loại đinh bóng đá khi chuyển sang chạy bộ)
+                    if (!java.util.Objects.equals(danhMucCu, saved.getDanhMucId())) {
+                        thuocTinhService.donThuocTinhKhacMon(saved.getId().intValue(), saved.getDanhMucId());
+                    }
                     return ResponseEntity.ok(Map.of(
                             "success", true, "message", "Cập nhật sản phẩm thành công!", "data", toDTO(saved)));
                 })
                 .orElseGet(this::notFound);
+    }
+
+    // ------------------------------------------------------- THUỘC TÍNH SẢN PHẨM
+
+    /** GET /san-pham/{id}/thuoc-tinh — public: thuộc tính đã gán (loại đinh, mặt đường, độ đệm...) */
+    @GetMapping("/{id}/thuoc-tinh")
+    public ResponseEntity<?> getThuocTinh(@PathVariable Integer id) {
+        return ResponseEntity.ok(thuocTinhService.cuaSanPham(id));
+    }
+
+    /** PUT /san-pham/{id}/thuoc-tinh — ghi đè toàn bộ: [{ thuocTinhId, giaTriIds:[], giaTriSo }] */
+    @PutMapping("/{id}/thuoc-tinh")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<?> luuThuocTinh(@PathVariable Integer id,
+                                          @Valid @RequestBody List<com.example.datn.dto.SanPhamThuocTinhRequest> body) {
+        return ResponseEntity.ok(thuocTinhService.luuChoSanPham(id, body));
     }
 
     // ------------------------------------------------------------------ DELETE

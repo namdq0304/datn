@@ -93,7 +93,8 @@ public class SecurityConfig {
                                 "/chat-lieu/**",
                                 "/mau-sac/**",
                                 "/kich-thuoc/**",
-                                "/xuat-xu/  **",
+                                "/xuat-xu/**",
+                                "/thuoc-tinh/**",
                                 "/san-pham/**",
                                 "/san-pham-chi-tiet/**"
                         ).permitAll()

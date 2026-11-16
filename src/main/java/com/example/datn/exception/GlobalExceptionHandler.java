@@ -65,6 +65,13 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.FORBIDDEN).body(body("Bạn không có quyền thực hiện thao tác này!"));
     }
 
+    /** throw new ResponseStatusException(CONFLICT, "Mã đã tồn tại") → giữ đúng mã lỗi + thông báo (trước đây thành 500). */
+    @ExceptionHandler(org.springframework.web.server.ResponseStatusException.class)
+    public ResponseEntity<Map<String, Object>> handleResponseStatus(org.springframework.web.server.ResponseStatusException e) {
+        String msg = e.getReason() != null ? e.getReason() : "Yêu cầu không hợp lệ!";
+        return ResponseEntity.status(e.getStatusCode()).body(body(msg));
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, Object>> handleOther(Exception e) {
         logger.error("Lỗi không xác định", e);

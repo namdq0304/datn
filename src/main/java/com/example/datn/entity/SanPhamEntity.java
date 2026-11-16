@@ -46,8 +46,13 @@ public class SanPhamEntity {
     @Column(name = "trang_thai")
     Boolean trangThai;
 
-    @Column(name = "gioi_tinh" ) // 0 là nam 1 là nữ
+    /** 0 = nam, 1 = nữ, 2 = unisex, 3 = trẻ em (xem GIOI_TINH_*) */
+    @Column(name = "gioi_tinh")
     private Integer gioiTinh;
+
+    // Thuộc tính riêng theo môn (loại đinh, mặt đường, độ đệm, cổ giày...) → bảng SAN_PHAM_THUOC_TINH
+
+    public static final int GIOI_TINH_NAM = 0, GIOI_TINH_NU = 1, GIOI_TINH_UNISEX = 2, GIOI_TINH_TRE_EM = 3;
 
     @CreationTimestamp
     @Column(name = "ngay_tao", updatable = false)

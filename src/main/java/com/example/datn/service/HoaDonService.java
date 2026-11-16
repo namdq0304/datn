@@ -22,14 +22,24 @@ import java.util.stream.Collectors;
  *
  * Trạng thái dùng ở màn này:
  *   0 Chờ thanh toán, 1 Đã thanh toán, 2 Đang chuẩn bị,
- *   3 Đang giao, 4 Giao thất bại, 5 Hoàn thành, 6 Đã hủy
+ *   3 Đang giao, 4 Giao thất bại, 5 Hoàn thành, 6 Đã hủy, 7 Chờ xác nhận (chỉ đơn online)
+ *
+ * Đơn online (COD) đi theo ONLINE_TIEP_THEO: 7 → 2 → 3 → 5 (3 → 4 → 3 giao lại); hủy được ở mọi bước trừ 5.
+ * Hoàn thành đơn online yêu cầu đã ghi nhận đủ tiền (COD thu khi giao).
  */
 @Service
 @RequiredArgsConstructor
 public class HoaDonService {
 
     public static final int CHO_THANH_TOAN = 0, DA_THANH_TOAN = 1, DANG_CHUAN_BI = 2,
-            DANG_GIAO = 3, GIAO_THAT_BAI = 4, HOAN_THANH = 5, DA_HUY = 6;
+            DANG_GIAO = 3, GIAO_THAT_BAI = 4, HOAN_THANH = 5, DA_HUY = 6, CHO_XAC_NHAN = 7;
+
+    /** Bước tiếp theo hợp lệ của đơn online (không gồm hủy — hủy đi luồng riêng). */
+    private static final Map<Integer, Set<Integer>> ONLINE_TIEP_THEO = Map.of(
+            CHO_XAC_NHAN, Set.of(DANG_CHUAN_BI),
+            DANG_CHUAN_BI, Set.of(DANG_GIAO),
+            DANG_GIAO, Set.of(HOAN_THANH, GIAO_THAT_BAI),
+            GIAO_THAT_BAI, Set.of(DANG_GIAO));
 
     private final HoaDonRepository hoaDonRepo;
     private final HoaDonChiTietRepository chiTietRepo;
@@ -39,6 +49,9 @@ public class HoaDonService {
     private final SanPhamChiTietRepository sanPhamChiTietRepo;
     private final KhachHangRepository khachHangRepo;
     private final NhanVienRepository nhanVienRepo;
+    private final MaHoaDonGenerator maHoaDonGenerator;
+    private final KhuyenMaiService khuyenMaiService;
+    private final GiaService giaService;
 
     // ─────────────────────────────────────────────── Tạo hóa đơn
 
@@ -49,13 +62,14 @@ public class HoaDonService {
         if (req.khachHangId() != null && !khachHangRepo.existsById(req.khachHangId()))
             throw new NotFoundException("Không tìm thấy khách hàng");
 
-        Map<Long, Integer> soLuongTheoId = new LinkedHashMap<>();
+        // TreeMap: khóa biến thể theo thứ tự id tăng dần → tránh deadlock với giao dịch khác
+        Map<Long, Integer> soLuongTheoId = new TreeMap<>();
         for (var item : req.sanPham()) soLuongTheoId.merge(item.chiTietSanPhamId(), item.soLuong(), Integer::sum);
 
         BigDecimal tong = BigDecimal.ZERO;
         List<SanPhamChiTietEntity> variants = new ArrayList<>();
         for (var e : soLuongTheoId.entrySet()) {
-            SanPhamChiTietEntity spct = sanPhamChiTietRepo.findByIdAndTrangThaiTrue(e.getKey())
+            SanPhamChiTietEntity spct = sanPhamChiTietRepo.findDangBanForUpdate(e.getKey())
                     .orElseThrow(() -> new NotFoundException("Không tìm thấy sản phẩm chi tiết ID " + e.getKey()));
             if (spct.getSoLuong() == null || spct.getSoLuong() < e.getValue())
                 throw new BadRequestException("Sản phẩm " + spct.getMaChiTiet() + " không đủ tồn kho");
@@ -65,9 +79,8 @@ public class HoaDonService {
         BigDecimal giam = req.tienGiam() == null ? BigDecimal.ZERO : req.tienGiam();
         if (giam.compareTo(tong) > 0) throw new BadRequestException("Tiền giảm không được lớn hơn tổng tiền");
 
-        String ma = "HD" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyMMddHHmmss"));
         HoaDonEntity hd = hoaDonRepo.save(HoaDonEntity.builder()
-                .maHoaDon(ma)
+                .maHoaDon(maHoaDonGenerator.sinh(MaHoaDonGenerator.PREFIX_HOA_DON))
                 .khachHangId(req.khachHangId())
                 .nhanVienId(nv.getId())
                 .tongTien(tong).tienGiam(giam).thanhTien(tong.subtract(giam))
@@ -77,8 +90,7 @@ public class HoaDonService {
         for (SanPhamChiTietEntity spct : variants) {
             int sl = soLuongTheoId.get(spct.getId());
             BigDecimal gia = giaBan(spct);
-            chiTietRepo.save(HoaDonChiTietEntity.builder().hoaDon(hd).chiTietSanPham(spct)
-                    .soLuong(sl).donGia(gia).thanhTien(gia.multiply(BigDecimal.valueOf(sl))).build());
+            chiTietRepo.save(HoaDonChiTietEntity.chupGia(hd, spct, sl, gia));
             spct.setSoLuong(spct.getSoLuong() - sl);
             sanPhamChiTietRepo.save(spct);
         }
@@ -111,15 +123,24 @@ public class HoaDonService {
     @Transactional
     public HoaDonResponse capNhatTrangThai(Integer id, CapNhatTrangThaiRequest req, String email) {
         int moi = req.trangThai();
-        if (moi < 0 || moi > 6) throw new BadRequestException("Trạng thái hóa đơn không hợp lệ");
+        if (moi < 0 || moi > 7) throw new BadRequestException("Trạng thái hóa đơn không hợp lệ");
         // Chuyển sang "Đã hủy" phải đi qua luồng hủy để hoàn kho
         if (moi == DA_HUY) return huyHoaDon(id, email, req.lyDo());
 
         HoaDonEntity hd = layHoaDon(id);
         int cu = trangThai(hd);
         if (cu == DA_HUY) throw new BadRequestException("Hóa đơn đã hủy");
-        if (cu == CHO_THANH_TOAN && moi != CHO_THANH_TOAN)
-            throw new BadRequestException("Hóa đơn chưa thanh toán");
+        if (hd.laDonOnline()) {
+            if (!ONLINE_TIEP_THEO.getOrDefault(cu, Set.of()).contains(moi))
+                throw new BadRequestException("Không thể chuyển đơn online từ \"" + tenTrangThai(cu)
+                        + "\" sang \"" + tenTrangThai(moi) + "\"");
+            if (moi == HOAN_THANH && nz(hd.getThanhTien()).compareTo(tongDaThanhToan(id)) > 0)
+                throw new BadRequestException("Đơn chưa thu đủ tiền — bấm \"Thanh toán\" ghi nhận tiền COD trước khi hoàn thành");
+        } else {
+            if (moi == CHO_XAC_NHAN) throw new BadRequestException("Trạng thái \"Chờ xác nhận\" chỉ dùng cho đơn online");
+            if (cu == CHO_THANH_TOAN && moi != CHO_THANH_TOAN)
+                throw new BadRequestException("Hóa đơn chưa thanh toán");
+        }
 
         hd.setTrangThai(moi);
         hoaDonRepo.save(hd);
@@ -134,13 +155,20 @@ public class HoaDonService {
         if (cu == DA_HUY) throw new BadRequestException("Hóa đơn đã được hủy");
         if (cu == HOAN_THANH) throw new BadRequestException("Không thể hủy hóa đơn đã hoàn thành");
 
-        // Hoàn lại tồn kho
-        for (HoaDonChiTietEntity ct : chiTietRepo.findByHoaDon_Id(id)) {
-            SanPhamChiTietEntity spct = ct.getChiTietSanPham();
+        // Hoàn lại tồn kho (khóa dòng theo thứ tự id để không mất cập nhật khi POS đang bán cùng biến thể)
+        List<HoaDonChiTietEntity> dsChiTiet = chiTietRepo.findByHoaDon_Id(id).stream()
+                .filter(ct -> ct.getChiTietSanPham() != null)
+                .sorted(Comparator.comparing(ct -> ct.getChiTietSanPham().getId()))
+                .toList();
+        for (HoaDonChiTietEntity ct : dsChiTiet) {
+            SanPhamChiTietEntity spct = sanPhamChiTietRepo.findByIdForUpdate(ct.getChiTietSanPham().getId())
+                    .orElse(null);
             if (spct == null) continue;
             spct.setSoLuong((spct.getSoLuong() == null ? 0 : spct.getSoLuong()) + ct.getSoLuong());
             sanPhamChiTietRepo.save(spct);
         }
+        // Trả lại 1 lượt khuyến mãi đã dùng
+        khuyenMaiService.hoanLuot(hd.getKhuyenMaiId());
         hd.setTrangThai(DA_HUY);
         hoaDonRepo.save(hd);
         ghiLichSu(hd, timNhanVienId(email), cu, DA_HUY, lyDo == null ? "Hủy hóa đơn" : lyDo);
@@ -159,6 +187,8 @@ public class HoaDonService {
         HinhThucThanhToanEntity hinhThuc = hinhThucRepo.findById(req.hinhThucThanhToanId())
                 .filter(x -> !Boolean.FALSE.equals(x.getTrangThai()))
                 .orElseThrow(() -> new NotFoundException("Hình thức thanh toán không tồn tại hoặc đã khóa"));
+        if (VnPayThanhToanService.MA_HINH_THUC.equals(hinhThuc.getMaHinhThuc()))
+            throw new BadRequestException("VNPay chỉ thanh toán qua cổng VNPay ở màn Bán hàng POS");
 
         BigDecimal thanhTien = nz(hd.getThanhTien());
         BigDecimal daTra = tongDaThanhToan(hoaDonId);
@@ -187,7 +217,9 @@ public class HoaDonService {
 
     @Transactional(readOnly = true)
     public List<Map<String, Object>> danhSachHinhThuc() {
-        return hinhThucRepo.findByTrangThaiTrue().stream().map(x -> {
+        return hinhThucRepo.findByTrangThaiTrue().stream()
+                .filter(x -> !VnPayThanhToanService.MA_HINH_THUC.equals(x.getMaHinhThuc())) // VNPay phải qua cổng
+                .map(x -> {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", x.getId());
             m.put("maHinhThuc", x.getMaHinhThuc());
@@ -203,6 +235,20 @@ public class HoaDonService {
         return hoaDonRepo.findById(id).orElseThrow(() -> new NotFoundException("Không tìm thấy hóa đơn"));
     }
 
+    private static String tenTrangThai(int tt) {
+        return switch (tt) {
+            case CHO_THANH_TOAN -> "Chờ thanh toán";
+            case DA_THANH_TOAN -> "Đã thanh toán";
+            case DANG_CHUAN_BI -> "Đang chuẩn bị";
+            case DANG_GIAO -> "Đang giao";
+            case GIAO_THAT_BAI -> "Giao thất bại";
+            case HOAN_THANH -> "Hoàn thành";
+            case DA_HUY -> "Đã hủy";
+            case CHO_XAC_NHAN -> "Chờ xác nhận";
+            default -> String.valueOf(tt);
+        };
+    }
+
     private static int trangThai(HoaDonEntity hd) {
         return hd.getTrangThai() == null ? CHO_THANH_TOAN : hd.getTrangThai();
     }
@@ -215,9 +261,9 @@ public class HoaDonService {
         return email == null ? null : nhanVienRepo.findByEmail(email).map(NhanVienEntity::getId).orElse(null);
     }
 
-    /** Giá bán lấy từ biến thể (CHI_TIET_SAN_PHAM.gia_ban) — không nhận giá từ FE. */
+    /** Giá khách trả = giá bán biến thể sau sale theo sản phẩm (GiaService) — không nhận giá từ FE. */
     private BigDecimal giaBan(SanPhamChiTietEntity x) {
-        if (x.getGiaBan() != null) return x.getGiaBan();
+        if (x.getGiaBan() != null) return giaService.giaHieuLuc(x);
         throw new BadRequestException("Sản phẩm " + x.getMaChiTiet() + " chưa được thiết lập giá bán");
     }
 
@@ -258,7 +304,9 @@ public class HoaDonService {
         BigDecimal conLai = thanhTien.subtract(daTra).max(BigDecimal.ZERO);
         return new HoaDonResponse(hd.getId(), hd.getMaHoaDon(), khId, tenKhachHang, nvId, tenNhanVien,
                 hd.getNgayTao(), hd.getTongTien(), hd.getTienGiam(), thanhTien, daTra, conLai,
-                hd.getTrangThai(), ds);
+                hd.getTrangThai(), ds,
+                hd.getLoaiHoaDon(), hd.getTenNguoiNhan(), hd.getSdtNguoiNhan(), hd.getDiaChiGiao(),
+                hd.getGhiChu(), hd.getPhiVanChuyen(), hd.getPhuongThucThanhToan());
     }
 
     private static String ten(Map<Long, String> cache, Long id, Function<Long, String> tra) {

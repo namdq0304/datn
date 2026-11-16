@@ -19,7 +19,7 @@ public class GioHangController {
     private final GioHangService service;
 
     @GetMapping
-    public ResponseEntity<List<GioHangView>> xem() {
+    public ResponseEntity<List<java.util.Map<String, Object>>> xem() {
         return ResponseEntity.ok(service.xemGioHang());
     }
 

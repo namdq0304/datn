@@ -19,6 +19,8 @@ public interface GioHangRepository extends JpaRepository<GioHangEntity, Long> {
         String getKichThuoc();
         String getUrlAnh();
         BigDecimal getDonGia();
+        /** Giá lúc thêm vào giỏ — khác getDonGia() → giá đã thay đổi */
+        BigDecimal getGiaLucThem();
         Integer getSoLuong();
         Integer getTonKho();
     }
@@ -34,6 +36,7 @@ public interface GioHangRepository extends JpaRepository<GioHangEntity, Long> {
                  WHERE ha.san_pham_id = sp.id AND ha.trang_thai = 1
                  ORDER BY ha.anh_chinh DESC, ha.id) AS urlAnh,
                ctsp.gia_ban AS donGia,
+               gh.gia_luc_them                    AS giaLucThem,
                gh.so_luong                        AS soLuong,
                ctsp.so_luong                      AS tonKho
         FROM GIO_HANG gh
@@ -46,6 +49,10 @@ public interface GioHangRepository extends JpaRepository<GioHangEntity, Long> {
         """, nativeQuery = true)
     List<GioHangView> findGioHang(@Param("khachHangId") Integer khachHangId);
 
+    /** [gia_ban, san_pham_id] của biến thể đang bán */
+    @Query(value = "SELECT gia_ban, san_pham_id FROM CHI_TIET_SAN_PHAM WHERE id = :id AND trang_thai = 1", nativeQuery = true)
+    List<Object[]> findGiaBanVaSanPham(@Param("id") Integer id);
+
     @Query(value = "SELECT so_luong FROM CHI_TIET_SAN_PHAM WHERE id = :id AND trang_thai = 1",
             nativeQuery = true)
     Optional<Integer> findTonKho(@Param("id") Integer chiTietSanPhamId);
@@ -56,6 +63,9 @@ public interface GioHangRepository extends JpaRepository<GioHangEntity, Long> {
     Optional<GioHangEntity> findByIdAndKhachHangIdAndTrangThaiTrue(Long id, Integer khachHangId);
 
     long countByKhachHangIdAndTrangThaiTrue(Integer khachHangId);
+
+    /** Các dòng giỏ đang hoạt động — dùng khi đặt hàng online. */
+    List<GioHangEntity> findByKhachHangIdAndTrangThaiTrue(Integer khachHangId);
 
     @Modifying
     @Query("UPDATE GioHangEntity g SET g.trangThai = false WHERE g.khachHangId = :kh AND g.trangThai = true")

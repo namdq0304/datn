@@ -32,8 +32,12 @@ public class DanhMucController {
 
     @GetMapping
     public ResponseEntity<List<DanhMucDTO>> getAll() {
+        // Sắp theo thứ tự hiển thị (danh mục chưa đặt thứ tự xếp cuối), rồi theo id
         return ResponseEntity.ok(
-                repo.findByTrangThaiTrueOrderByIdAsc().stream().map(this::toDTO).toList());
+                repo.findByTrangThaiTrueOrderByIdAsc().stream()
+                        .sorted(java.util.Comparator.comparing(DanhMucEntity::getThuTu,
+                                java.util.Comparator.nullsLast(Integer::compareTo)))
+                        .map(this::toDTO).toList());
     }
     @GetMapping("/page")
     public PageResponse<DanhMucDTO> getPage(
@@ -68,6 +72,7 @@ public class DanhMucController {
                 .maDanhMuc(ma)
                 .tenDanhMuc(dto.getTenDanhMuc().trim())
                 .moTa(dto.getMoTa())
+                .thuTu(dto.getThuTu())
                 .trangThai(true)
                 .build();
         return ResponseEntity.status(HttpStatus.CREATED).body(toDTO(repo.save(e)));
@@ -85,6 +90,7 @@ public class DanhMucController {
         e.setMaDanhMuc(ma);
         e.setTenDanhMuc(dto.getTenDanhMuc().trim());
         e.setMoTa(dto.getMoTa());
+        if (dto.getThuTu() != null) e.setThuTu(dto.getThuTu());
         return ResponseEntity.ok(toDTO(repo.save(e)));
     }
 
@@ -109,6 +115,7 @@ public class DanhMucController {
                 .maDanhMuc(e.getMaDanhMuc())
                 .tenDanhMuc(e.getTenDanhMuc())
                 .moTa(e.getMoTa())
+                .thuTu(e.getThuTu())
                 .trangThai(e.getTrangThai())
                 .build();
     }

@@ -25,5 +25,8 @@ public class DanhMucDTO {
     @Size(max = 255, message = "Mô tả tối đa 255 ký tự")
     String moTa;
 
+    /** Thứ tự hiển thị (nhỏ hiện trước); bỏ trống = giữ nguyên */
+    Integer thuTu;
+
     Boolean trangThai;
 }

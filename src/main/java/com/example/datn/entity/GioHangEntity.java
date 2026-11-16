@@ -30,6 +30,10 @@ public class GioHangEntity {
     @Column(name = "so_luong")
     Integer soLuong;
 
+    /** Giá bán lúc khách thêm vào giỏ — so với giá hiện tại để báo "giá đã thay đổi" (như Shopee). */
+    @Column(name = "gia_luc_them", precision = 12, scale = 2)
+    java.math.BigDecimal giaLucThem;
+
     @Column(name = "trang_thai")
     Boolean trangThai;
 

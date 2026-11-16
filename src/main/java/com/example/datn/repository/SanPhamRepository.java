@@ -28,6 +28,34 @@ public interface SanPhamRepository extends JpaRepository<SanPhamEntity, Integer>
            """)
     List<SanPhamEntity> search(@Param("q") String q);
 
+    /**
+     * Lưới sản phẩm màn Bán hàng POS (phân trang).
+     * - Chỉ sản phẩm đang bán, có ít nhất 1 biến thể đang bán ĐÃ CÓ GIÁ (bán được).
+     * - q: tên / mã sản phẩm (gần đúng) hoặc mã chi tiết = quét mã vạch (chính xác).
+     * - conHang = true: chỉ sản phẩm còn biến thể tồn > 0.
+     */
+    @Query("""
+           SELECT s FROM SanPhamEntity s
+           WHERE s.trangThai = true
+             AND EXISTS (SELECT c.id FROM SanPhamChiTietEntity c
+                         WHERE c.sanPham = s AND c.trangThai = true AND c.giaBan IS NOT NULL
+                           AND (:conHang = false OR c.soLuong > 0))
+             AND (:q = ''
+                  OR LOWER(s.tenSanPham) LIKE LOWER(CONCAT('%', :q, '%'))
+                  OR LOWER(s.maSanPham)  LIKE LOWER(CONCAT('%', :q, '%'))
+                  OR EXISTS (SELECT c2.id FROM SanPhamChiTietEntity c2
+                             WHERE c2.sanPham = s AND c2.trangThai = true
+                               AND LOWER(c2.maChiTiet) = LOWER(:q)))
+             AND (:danhMucId    IS NULL OR s.danhMucId    = :danhMucId)
+             AND (:thuongHieuId IS NULL OR s.thuongHieuId = :thuongHieuId)
+           """)
+    Page<SanPhamEntity> findBanHang(
+            @Param("q") String q,
+            @Param("danhMucId") Integer danhMucId,
+            @Param("thuongHieuId") Integer thuongHieuId,
+            @Param("conHang") boolean conHang,
+            Pageable pageable);
+
     /** Phân trang — tìm kiếm kết hợp với lọc thương hiệu */
     @Query("""
            SELECT s FROM SanPhamEntity s
@@ -56,12 +84,15 @@ public interface SanPhamRepository extends JpaRepository<SanPhamEntity, Integer>
           AND (:danhMucId    IS NULL OR sp.danhMucId    = :danhMucId)
           AND (:chatLieuId   IS NULL OR sp.chatLieuId   = :chatLieuId)
           AND (:xuatXuId     IS NULL OR sp.xuatXuId     = :xuatXuId)
-          AND (:gioiTinh     IS NULL OR sp.gioiTinh = :gioiTinh OR sp.gioiTinh = 2)
+          AND (:gioiTinh IS NULL OR sp.gioiTinh = :gioiTinh
+               OR (:gioiTinh < 2 AND (sp.gioiTinh = 2 OR sp.gioiTinh IS NULL)))
+          AND (:locThuocTinh = false OR sp.id IN :spIds)
           AND (:mauSacId     IS NULL OR ct.mauSac.id     = :mauSacId)
           AND (:kichThuocId  IS NULL OR ct.kichThuoc.id  = :kichThuocId)
           AND (:minPrice     IS NULL OR ct.giaBan >= :minPrice)
           AND (:maxPrice     IS NULL OR ct.giaBan <= :maxPrice)
-          AND (:onSale = false OR (ct.giaNhap IS NOT NULL))
+          AND (:onSale = false OR EXISTS (SELECT 1 FROM SaleSanPhamEntity sl WHERE sl.sanPhamId = sp.id
+               AND sl.trangThai = true AND sl.ngayBatDau <= CURRENT_TIMESTAMP AND sl.ngayKetThuc > CURRENT_TIMESTAMP))
         """;
 
     // Query 1 thương hiệu (giữ nguyên để backward-compat)
@@ -74,6 +105,8 @@ public interface SanPhamRepository extends JpaRepository<SanPhamEntity, Integer>
             @Param("chatLieuId") Integer chatLieuId,
             @Param("xuatXuId") Integer xuatXuId,
             @Param("gioiTinh") Integer gioiTinh,
+            @Param("locThuocTinh") boolean locThuocTinh,
+            @Param("spIds") List<Long> spIds,
             @Param("mauSacId") Integer mauSacId,
             @Param("kichThuocId") Integer kichThuocId,
             @Param("minPrice") BigDecimal minPrice,
@@ -96,12 +129,15 @@ public interface SanPhamRepository extends JpaRepository<SanPhamEntity, Integer>
           AND (:danhMucId   IS NULL OR sp.danhMucId   = :danhMucId)
           AND (:chatLieuId  IS NULL OR sp.chatLieuId  = :chatLieuId)
           AND (:xuatXuId    IS NULL OR sp.xuatXuId    = :xuatXuId)
-          AND (:gioiTinh    IS NULL OR sp.gioiTinh = :gioiTinh OR sp.gioiTinh = 2)
+          AND (:gioiTinh IS NULL OR sp.gioiTinh = :gioiTinh
+               OR (:gioiTinh < 2 AND (sp.gioiTinh = 2 OR sp.gioiTinh IS NULL)))
+          AND (:locThuocTinh = false OR sp.id IN :spIds)
           AND (:mauSacId    IS NULL OR ct.mauSac.id    = :mauSacId)
           AND (:kichThuocId IS NULL OR ct.kichThuoc.id = :kichThuocId)
           AND (:minPrice    IS NULL OR ct.giaBan >= :minPrice)
           AND (:maxPrice    IS NULL OR ct.giaBan <= :maxPrice)
-          AND (:onSale = false OR ct.giaNhap IS NOT NULL)
+          AND (:onSale = false OR EXISTS (SELECT 1 FROM SaleSanPhamEntity sl WHERE sl.sanPhamId = sp.id
+               AND sl.trangThai = true AND sl.ngayBatDau <= CURRENT_TIMESTAMP AND sl.ngayKetThuc > CURRENT_TIMESTAMP))
         GROUP BY sp.id, sp.ngayTao
         """,
         countQuery = """
@@ -117,12 +153,15 @@ public interface SanPhamRepository extends JpaRepository<SanPhamEntity, Integer>
           AND (:danhMucId   IS NULL OR sp.danhMucId   = :danhMucId)
           AND (:chatLieuId  IS NULL OR sp.chatLieuId  = :chatLieuId)
           AND (:xuatXuId    IS NULL OR sp.xuatXuId    = :xuatXuId)
-          AND (:gioiTinh    IS NULL OR sp.gioiTinh = :gioiTinh OR sp.gioiTinh = 2)
+          AND (:gioiTinh IS NULL OR sp.gioiTinh = :gioiTinh
+               OR (:gioiTinh < 2 AND (sp.gioiTinh = 2 OR sp.gioiTinh IS NULL)))
+          AND (:locThuocTinh = false OR sp.id IN :spIds)
           AND (:mauSacId    IS NULL OR ct.mauSac.id    = :mauSacId)
           AND (:kichThuocId IS NULL OR ct.kichThuoc.id = :kichThuocId)
           AND (:minPrice    IS NULL OR ct.giaBan >= :minPrice)
           AND (:maxPrice    IS NULL OR ct.giaBan <= :maxPrice)
-          AND (:onSale = false OR ct.giaNhap IS NOT NULL)
+          AND (:onSale = false OR EXISTS (SELECT 1 FROM SaleSanPhamEntity sl WHERE sl.sanPhamId = sp.id
+               AND sl.trangThai = true AND sl.ngayBatDau <= CURRENT_TIMESTAMP AND sl.ngayKetThuc > CURRENT_TIMESTAMP))
         """)
     Page<Integer> findPublicIdsMultiBrand(
             @Param("q") String q,
@@ -131,6 +170,8 @@ public interface SanPhamRepository extends JpaRepository<SanPhamEntity, Integer>
             @Param("chatLieuId") Integer chatLieuId,
             @Param("xuatXuId") Integer xuatXuId,
             @Param("gioiTinh") Integer gioiTinh,
+            @Param("locThuocTinh") boolean locThuocTinh,
+            @Param("spIds") List<Long> spIds,
             @Param("mauSacId") Integer mauSacId,
             @Param("kichThuocId") Integer kichThuocId,
             @Param("minPrice") BigDecimal minPrice,

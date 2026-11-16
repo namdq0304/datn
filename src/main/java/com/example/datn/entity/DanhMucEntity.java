@@ -28,6 +28,10 @@ public class DanhMucEntity {
     @Column(name = "mo_ta", length = 255)
     String moTa;
 
+    /** Thứ tự hiển thị trên menu / trang chủ (nhỏ hiện trước) */
+    @Column(name = "thu_tu")
+    Integer thuTu;
+
     @Column(name = "trang_thai")
     Boolean trangThai;
 }

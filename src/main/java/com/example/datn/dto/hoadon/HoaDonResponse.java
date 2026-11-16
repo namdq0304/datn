@@ -9,7 +9,10 @@ public record HoaDonResponse(
         Long nhanVienId, String tenNhanVien, LocalDateTime ngayTao,
         BigDecimal tongTien, BigDecimal tienGiam, BigDecimal thanhTien,
         BigDecimal daThanhToan, BigDecimal conPhaiTra, Integer trangThai,
-        List<ChiTietResponse> chiTiet
+        List<ChiTietResponse> chiTiet,
+        // Thông tin giao hàng — chỉ có ở đơn online (loaiHoaDon = ONLINE), còn lại null
+        String loaiHoaDon, String tenNguoiNhan, String sdtNguoiNhan, String diaChiGiao,
+        String ghiChu, BigDecimal phiVanChuyen, String phuongThucThanhToan
 ) {
     public record ChiTietResponse(
             Integer id, Long chiTietSanPhamId, String maChiTiet,

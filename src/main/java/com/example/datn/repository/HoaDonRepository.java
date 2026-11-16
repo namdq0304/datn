@@ -13,11 +13,12 @@ public interface HoaDonRepository extends JpaRepository<HoaDonEntity, Integer> {
 
     boolean existsByMaHoaDon(String maHoaDon);
 
-    /** Doanh thu + số đơn trong kỳ (POS + online gộp chung). */
+    /** Doanh thu + số đơn trong kỳ (POS + online gộp chung; bỏ hóa đơn chờ thanh toán 0 và đã hủy 6). */
     @Query("""
            SELECT COALESCE(SUM(h.thanhTien), 0), COUNT(h)
            FROM HoaDonEntity h
            WHERE h.ngayTao >= :tu AND h.ngayTao < :den
+             AND h.trangThai NOT IN (0, 6, 7)
            """)
     Object[] tongHopTheoKy(@Param("tu") LocalDateTime tu, @Param("den") LocalDateTime den);
 
@@ -26,23 +27,26 @@ public interface HoaDonRepository extends JpaRepository<HoaDonEntity, Integer> {
            SELECT COALESCE(SUM(h.thanhTien), 0), COUNT(h)
            FROM HoaDonEntity h
            WHERE h.ngayTao >= :tu AND h.ngayTao < :den
+             AND h.trangThai NOT IN (0, 6, 7)
            """)
     Object[] tongHopKyTruoc(@Param("tu") LocalDateTime tu, @Param("den") LocalDateTime den);
 
-    /** Doanh thu bán tại quầy (trang_thai = 3). */
+    /** Doanh thu bán tại quầy (trang_thai = 3, không phải đơn online — đơn online cũng dùng 3 = Đang giao). */
     @Query("""
            SELECT COALESCE(SUM(h.thanhTien), 0)
            FROM HoaDonEntity h
            WHERE h.ngayTao >= :tu AND h.ngayTao < :den AND h.trangThai = 3
+             AND (h.loaiHoaDon IS NULL OR h.loaiHoaDon <> 'ONLINE')
            """)
     BigDecimal doanhThuPos(@Param("tu") LocalDateTime tu, @Param("den") LocalDateTime den);
 
-    /** Doanh thu online (trang_thai khác 3). */
+    /** Doanh thu online = mọi hóa đơn hợp lệ không thuộc POS (bỏ 0 chờ thanh toán, 6 đã hủy, 7 chờ xác nhận). */
     @Query("""
            SELECT COALESCE(SUM(h.thanhTien), 0)
            FROM HoaDonEntity h
            WHERE h.ngayTao >= :tu AND h.ngayTao < :den
-             AND h.trangThai <> 3
+             AND h.trangThai NOT IN (0, 6, 7)
+             AND (h.trangThai <> 3 OR h.loaiHoaDon = 'ONLINE')
            """)
     BigDecimal doanhThuOnline(@Param("tu") LocalDateTime tu, @Param("den") LocalDateTime den);
 
@@ -52,6 +56,7 @@ public interface HoaDonRepository extends JpaRepository<HoaDonEntity, Integer> {
                   COALESCE(SUM(h.thanh_tien), 0) AS doanhThu
            FROM hoa_don h
            WHERE h.ngay_tao >= :tu AND h.ngay_tao < :den
+             AND h.trang_thai NOT IN (0, 6, 7)
            GROUP BY CONVERT(date, h.ngay_tao)
            ORDER BY CONVERT(date, h.ngay_tao)
            """, nativeQuery = true)
@@ -59,4 +64,16 @@ public interface HoaDonRepository extends JpaRepository<HoaDonEntity, Integer> {
 
     /** Danh sách hóa đơn mới nhất trước — màn Quản lý hóa đơn. */
     List<HoaDonEntity> findAllByOrderByNgayTaoDesc();
+
+    /** "Đơn hàng của tôi" — đơn online của 1 khách, mới nhất trước. */
+    List<HoaDonEntity> findByKhachHangIdAndLoaiHoaDonOrderByNgayTaoDesc(Long khachHangId, String loaiHoaDon);
+
+    /** Khóa dòng hóa đơn theo mã (VNPay Return/IPN/hủy có thể chạy đồng thời → xử lý tuần tự). */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT h FROM HoaDonEntity h WHERE h.maHoaDon = :ma")
+    java.util.Optional<HoaDonEntity> findByMaHoaDonForUpdate(@Param("ma") String ma);
+
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT h FROM HoaDonEntity h WHERE h.id = :id")
+    java.util.Optional<HoaDonEntity> findByIdForUpdate(@Param("id") Integer id);
 }

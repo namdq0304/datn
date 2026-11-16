@@ -45,6 +45,7 @@ public class SanPhamChiTietEntity {
 
     @Column(name = "gia_nhap", precision = 12, scale = 2)
     BigDecimal giaNhap;
+    // Giảm giá: dùng SALE_SAN_PHAM (sale theo sản phẩm). Cột gia_goc cũ không còn dùng.
 
     @Column(name = "trang_thai")
     Boolean trangThai;

@@ -16,6 +16,7 @@ import java.math.BigDecimal;
 public class ChiTietUpdateRequest {
     @NotNull @Min(0) Integer soLuong;
     @DecimalMin("0") BigDecimal giaBan;
-    @DecimalMin("0") BigDecimal giaGoc;
     @DecimalMin("0") BigDecimal giaNhap;
+    /** Lý do đổi giá (ghi vào LICH_SU_GIA) */
+    @jakarta.validation.constraints.Size(max = 255) String lyDo;
 }

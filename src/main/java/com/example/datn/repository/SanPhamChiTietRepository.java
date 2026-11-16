@@ -36,6 +36,42 @@ public interface SanPhamChiTietRepository extends JpaRepository<SanPhamChiTietEn
 
     Optional<SanPhamChiTietEntity> findByIdAndTrangThaiTrue(Long id);
 
+    /** Giá + tồn cho lưới POS — tính trên mọi biến thể đang bán có giá (kể cả hết hàng). */
+    interface GiaBanHang {
+        Long getSanPhamId();
+        BigDecimal getGiaMin();
+        BigDecimal getGiaMax();
+        Long getTonKho();
+    }
+
+    @Query("""
+       SELECT c.sanPham.id AS sanPhamId,
+              MIN(c.giaBan) AS giaMin,
+              MAX(c.giaBan) AS giaMax,
+              SUM(COALESCE(c.soLuong, 0)) AS tonKho
+       FROM SanPhamChiTietEntity c
+       WHERE c.sanPham.id IN :ids AND c.trangThai = true AND c.giaBan IS NOT NULL
+       GROUP BY c.sanPham.id
+       """)
+    List<GiaBanHang> giaBanHang(@Param("ids") Collection<Long> ids);
+
+    /**
+     * Lấy biến thể + KHÓA DÒNG (UPDLOCK) để trừ tồn kho khi tạo hóa đơn.
+     * Giao dịch khác muốn bán cùng biến thể phải chờ → không bán vượt tồn.
+     * Chỉ lấy biến thể đang bán của sản phẩm đang bán.
+     */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+       SELECT c FROM SanPhamChiTietEntity c
+       WHERE c.id = :id AND c.trangThai = true AND c.sanPham.trangThai = true
+       """)
+    Optional<SanPhamChiTietEntity> findDangBanForUpdate(@Param("id") Long id);
+
+    /** Khóa dòng biến thể bất kể trạng thái — dùng khi hoàn kho (hủy hóa đơn). */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT c FROM SanPhamChiTietEntity c WHERE c.id = :id")
+    Optional<SanPhamChiTietEntity> findByIdForUpdate(@Param("id") Long id);
+
     boolean existsBySanPham_IdAndMauSac_IdAndKichThuoc_IdAndTrangThaiTrue(
             Long sanPhamId, Long mauSacId, Long kichThuocId);
     @Query("""
@@ -51,8 +87,6 @@ public interface SanPhamChiTietRepository extends JpaRepository<SanPhamChiTietEn
         Integer getSanPhamId();
         BigDecimal getGiaMin();
         BigDecimal getGiaMax();
-        BigDecimal getGiaGocMax();
-        Long getSoBienTheGiamGia();
         Long getTonKho();
     }
 
@@ -66,4 +100,58 @@ public interface SanPhamChiTietRepository extends JpaRepository<SanPhamChiTietEn
     GROUP BY ct.sanPham.id
     """)
     List<GiaTongHop> tongHopGia(@Param("ids") Collection<Integer> ids);
+
+    // ───────────── Màn "Quản lý biến thể": lọc + phân trang trên mọi sản phẩm ─────────────
+    String QUAN_LY_WHERE = """
+        WHERE c.trangThai = true
+          AND (:conBan IS NULL OR sp.trangThai = :conBan)
+          AND (:q = '' OR LOWER(sp.tenSanPham) LIKE LOWER(CONCAT('%', :q, '%'))
+                       OR LOWER(sp.maSanPham)  LIKE LOWER(CONCAT('%', :q, '%'))
+                       OR LOWER(c.maChiTiet)   LIKE LOWER(CONCAT('%', :q, '%')))
+          AND (:danhMucId   IS NULL OR sp.danhMucId   = :danhMucId)
+          AND (:thuongHieuId IS NULL OR sp.thuongHieuId = :thuongHieuId)
+          AND (:mauSacId    IS NULL OR ms.id = :mauSacId)
+          AND (:kichThuocId IS NULL OR kt.id = :kichThuocId)
+          AND (:tonKho = ''
+               OR (:tonKho = 'het'     AND COALESCE(c.soLuong, 0) = 0)
+               OR (:tonKho = 'sap_het' AND COALESCE(c.soLuong, 0) BETWEEN 1 AND :nguongSapHet)
+               OR (:tonKho = 'con'     AND COALESCE(c.soLuong, 0) > 0))
+          AND (:giaMin IS NULL OR c.giaBan >= :giaMin)
+          AND (:giaMax IS NULL OR c.giaBan <= :giaMax)
+          AND (:chuaCoGia = false OR c.giaBan IS NULL OR c.giaNhap IS NULL)
+        """;
+
+    @Query(value = """
+        SELECT c FROM SanPhamChiTietEntity c
+        JOIN FETCH c.sanPham sp JOIN FETCH c.mauSac ms JOIN FETCH c.kichThuoc kt
+        """ + QUAN_LY_WHERE,
+        countQuery = """
+        SELECT COUNT(c) FROM SanPhamChiTietEntity c
+        JOIN c.sanPham sp JOIN c.mauSac ms JOIN c.kichThuoc kt
+        """ + QUAN_LY_WHERE)
+    org.springframework.data.domain.Page<SanPhamChiTietEntity> quanLy(
+            @Param("q") String q,
+            @Param("conBan") Boolean conBan,
+            @Param("danhMucId") Integer danhMucId,
+            @Param("thuongHieuId") Integer thuongHieuId,
+            @Param("mauSacId") Long mauSacId,
+            @Param("kichThuocId") Long kichThuocId,
+            @Param("tonKho") String tonKho,
+            @Param("nguongSapHet") int nguongSapHet,
+            @Param("giaMin") BigDecimal giaMin,
+            @Param("giaMax") BigDecimal giaMax,
+            @Param("chuaCoGia") boolean chuaCoGia,
+            org.springframework.data.domain.Pageable pageable);
+
+    /** Tổng quan kho (biến thể đang bán của sản phẩm đang bán): { tổng biến thể, hết hàng, sắp hết, tổng tồn, giá trị tồn theo giá nhập } */
+    @Query("""
+        SELECT COUNT(c),
+               SUM(CASE WHEN COALESCE(c.soLuong, 0) = 0 THEN 1 ELSE 0 END),
+               SUM(CASE WHEN COALESCE(c.soLuong, 0) BETWEEN 1 AND :nguong THEN 1 ELSE 0 END),
+               COALESCE(SUM(c.soLuong), 0),
+               COALESCE(SUM(COALESCE(c.soLuong, 0) * COALESCE(c.giaNhap, 0)), 0)
+        FROM SanPhamChiTietEntity c
+        WHERE c.trangThai = true AND c.sanPham.trangThai = true
+        """)
+    List<Object[]> tongQuanKho(@Param("nguong") int nguong);
 }

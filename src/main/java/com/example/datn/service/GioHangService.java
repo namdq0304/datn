@@ -20,6 +20,7 @@ public class GioHangService {
 
     private final GioHangRepository gioHangRepo;
     private final KhachHangRepository khachHangRepo;
+    private final GiaService giaService;
 
     /** Lấy id khách hàng từ người đang đăng nhập (JWT -> email). */
     private Integer currentKhachHangId() {
@@ -30,8 +31,31 @@ public class GioHangService {
                         HttpStatus.FORBIDDEN, "Tài khoản không phải khách hàng"));
     }
 
-    public List<GioHangView> xemGioHang() {
-        return gioHangRepo.findGioHang(currentKhachHangId());
+    /** Giỏ hàng: donGia = giá sau sale (cùng công thức với lúc đặt hàng), giaGoc = giá bán gốc khi đang sale. */
+    public List<java.util.Map<String, Object>> xemGioHang() {
+        List<GioHangView> rows = gioHangRepo.findGioHang(currentKhachHangId());
+        var saleMap = giaService.saleDangChay(rows.stream().map(r -> r.getSanPhamId().longValue()).toList());
+        List<java.util.Map<String, Object>> kq = new java.util.ArrayList<>();
+        for (GioHangView r : rows) {
+            var sale = saleMap.get(r.getSanPhamId().longValue());
+            java.math.BigDecimal gia = GiaService.giaHieuLuc(r.getDonGia(), sale);
+            java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
+            m.put("id", r.getId());
+            m.put("chiTietSanPhamId", r.getChiTietSanPhamId());
+            m.put("sanPhamId", r.getSanPhamId());
+            m.put("tenSanPham", r.getTenSanPham());
+            m.put("mauSac", r.getMauSac());
+            m.put("kichThuoc", r.getKichThuoc());
+            m.put("urlAnh", r.getUrlAnh());
+            m.put("donGia", gia);
+            m.put("giaGoc", gia != null && r.getDonGia() != null && gia.compareTo(r.getDonGia()) < 0 ? r.getDonGia() : null);
+            m.put("tenSale", sale != null ? sale.getTenChuongTrinh() : null);
+            m.put("giaLucThem", r.getGiaLucThem());
+            m.put("soLuong", r.getSoLuong());
+            m.put("tonKho", r.getTonKho());
+            kq.add(m);
+        }
+        return kq;
     }
 
     public long demSoDong() {
@@ -61,6 +85,13 @@ public class GioHangService {
                 .trangThai(true)
                 .build());
         item.setSoLuong(soLuongMoi);
+        // Lần đầu thêm → nhớ giá lúc đó (để báo "giá đã thay đổi" khi khách quay lại giỏ)
+        if (item.getGiaLucThem() == null) {
+            item.setGiaLucThem(gioHangRepo.findGiaBanVaSanPham(req.chiTietSanPhamId()).stream().findFirst()
+                    .map(r -> GiaService.giaHieuLuc((java.math.BigDecimal) r[0],
+                            giaService.saleDangChay(((Number) r[1]).longValue()).orElse(null)))
+                    .orElse(null));
+        }
         gioHangRepo.save(item);
     }
 

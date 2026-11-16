@@ -24,24 +24,25 @@ public class SanPhamDTO {
 
     private Integer danhMucId;
     private Integer thuongHieuId;
+    private String tenThuongHieu;  // chỉ đọc — hiển thị trên thẻ / trang chi tiết
+    private String tenDanhMuc;     // chỉ đọc
     private Integer xuatXuId;
     private Integer chatLieuId;
 
     @Size(max = 500, message = "Mô tả tối đa 500 ký tự")
     private String moTa;
 
-    @NotNull(message = "Giá bán không được để trống")
+    // SAN_PHAM không có cột giá — giá nằm ở từng biến thể. Trường này chỉ để form gửi "giá mặc định", không bắt buộc.
     @DecimalMin(value = "0.0", message = "Giá bán không được âm")
     private BigDecimal giaBan;
 
-    @NotNull(message = "Giá bán không được để trống")
-    @DecimalMin(value = "0.0", message = "Giá bán không được âm")
+    /** Không còn dùng (giảm giá = sale theo sản phẩm). Giữ để tương thích. */
     private BigDecimal giaGoc;
 
     private Boolean trangThai;
     private String ngayTao;
     private Long tongTonKho;
     private Long tongBan;      // tổng số lượng đã bán — dùng cho sản phẩm hot
-    private Integer gioiTinh;  // 0=nam, 1=nữ, null=unisex
+    private Integer gioiTinh;  // 0=nam, 1=nữ, 2=unisex, 3=trẻ em (null coi như unisex)
     private String urlAnhChinh; // ảnh chính từ bảng HINH_ANH
 }
