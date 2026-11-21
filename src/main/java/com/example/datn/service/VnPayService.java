@@ -50,6 +50,11 @@ public class VnPayService {
         }
     }
 
+    /** Đang trỏ tới cổng VNPay thử nghiệm (sandbox.vnpayment.vn)? */
+    public boolean laSandbox() {
+        return payUrl != null && payUrl.contains("sandbox");
+    }
+
     public int getHetHanPhut() {
         return hetHanPhut;
     }

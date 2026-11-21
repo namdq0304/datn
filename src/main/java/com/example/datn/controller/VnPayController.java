@@ -29,6 +29,9 @@ public class VnPayController {
 
     private final VnPayThanhToanService service;
 
+    @org.springframework.beans.factory.annotation.Value("${app.frontend-url:http://localhost:3000}")
+    private String frontendUrl;
+
     @PublicApi
     @GetMapping("/ipn")
     public Map<String, String> ipn(@RequestParam Map<String, String> params) {
@@ -49,6 +52,12 @@ public class VnPayController {
         String mau;
         try {
             var kq = service.xuLyKetQua(params);
+            if (kq.donOnline()) {
+                String ketQua = kq.thanhCong() ? "thanh_cong" : "that_bai";
+                String url = frontendUrl + "/thanh-toan/ket-qua?ma=" + java.net.URLEncoder.encode(String.valueOf(kq.maHoaDon()), java.nio.charset.StandardCharsets.UTF_8)
+                        + "&ketQua=" + ketQua + "&maLoi=" + java.net.URLEncoder.encode(String.valueOf(params.getOrDefault("vnp_ResponseCode", "")), java.nio.charset.StandardCharsets.UTF_8);
+                return ResponseEntity.status(org.springframework.http.HttpStatus.FOUND).location(java.net.URI.create(url)).build();
+            }
             String ma = HtmlUtils.htmlEscape(String.valueOf(kq.maHoaDon()));
             if ("97".equals(kq.rspCode())) {
                 tieuDe = "Dữ liệu không hợp lệ"; mau = "#dc2626";

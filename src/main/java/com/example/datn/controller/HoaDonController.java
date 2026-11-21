@@ -31,6 +31,7 @@ import java.util.Map;
 public class HoaDonController {
 
     private final HoaDonService service;
+    private final com.example.datn.service.ThanhToanOnlineService thanhToanOnline;
 
     @GetMapping
     public List<HoaDonResponse> danhSach() {
@@ -71,6 +72,14 @@ public class HoaDonController {
     @ResponseStatus(HttpStatus.CREATED)
     public ThanhToanResponse thanhToan(@PathVariable Integer id, @Valid @RequestBody ThanhToanRequest req) {
         return service.thanhToan(id, req);
+    }
+
+    /** Đơn online VietQR: shop xác nhận đã thấy tiền về (đúng số tiền, nội dung = mã đơn) → Chờ xác nhận. Body: { maGiaoDich? } */
+    @PostMapping("/{id}/xac-nhan-chuyen-khoan")
+    public HoaDonResponse xacNhanChuyenKhoan(@PathVariable Integer id,
+                                             @RequestBody(required = false) Map<String, String> body, Authentication auth) {
+        thanhToanOnline.xacNhanChuyenKhoan(id, auth == null ? null : auth.getName(), body == null ? null : body.get("maGiaoDich"));
+        return service.chiTiet(id);
     }
 
     @GetMapping("/{id}/thanh-toan")

@@ -18,6 +18,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 public class VnPayDonDepJob {
 
     private final VnPayThanhToanService vnPayThanhToanService;
+    private final com.example.datn.service.ThanhToanOnlineService thanhToanOnline;
 
     @Scheduled(fixedDelay = 60_000, initialDelay = 60_000)
     public void donGiaoDichQuaHan() {
@@ -27,6 +28,19 @@ public class VnPayDonDepJob {
                 log.info("VNPay: đã hủy giao dịch quá hạn, hóa đơn id={}", hoaDonId);
             } catch (Exception e) {
                 log.warn("VNPay: không hủy được giao dịch quá hạn hóa đơn id={}: {}", hoaDonId, e.getMessage());
+            }
+        }
+    }
+
+    /** Mỗi 5 phút: đơn online chuyển khoản VietQR quá hạn chưa được xác nhận → hủy, hoàn kho, trả hàng về giỏ khách. */
+    @Scheduled(fixedDelay = 300_000, initialDelay = 90_000)
+    public void donChuyenKhoanQuaHan() {
+        for (Integer hoaDonId : thanhToanOnline.donChuyenKhoanQuaHan()) {
+            try {
+                thanhToanOnline.huyChoThanhToan(hoaDonId, "Quá hạn chuyển khoản VietQR - tự động hủy", null);
+                log.info("VietQR: đã hủy đơn quá hạn chuyển khoản id={}", hoaDonId);
+            } catch (Exception e) {
+                log.warn("VietQR: không hủy được đơn quá hạn id={}: {}", hoaDonId, e.getMessage());
             }
         }
     }

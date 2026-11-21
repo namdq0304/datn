@@ -16,5 +16,10 @@ public record DatHangOnlineRequest(
         @Size(max = 255, message = "Ghi chú tối đa 255 ký tự") String ghiChu,
         @Size(max = 100) String phuongThucThanhToan,
         /** Tổng tiền hàng khách đang thấy — lệch giá hiện tại → báo "giá đã thay đổi" (null = không kiểm) */
-        java.math.BigDecimal tongTienDuKien
+        java.math.BigDecimal tongTienDuKien,
+        /** Tỉnh / phường khi nhập địa chỉ mới (để tính phí ship); địa chỉ trong sổ thì lấy từ sổ */
+        @Size(max = 100) String tinhThanh,
+        @Size(max = 100) String phuongXa,
+        /** Phí ship khách đang thấy — lệch phí server tính → báo lại (null = không kiểm) */
+        java.math.BigDecimal phiVanChuyenDuKien
 ) {}

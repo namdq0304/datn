@@ -42,11 +42,14 @@ public class VietQrService {
      * @return qrUrl + nội dung chuyển khoản (maThamChieu) + thông tin tài khoản nhận
      */
     public Map<String, Object> taoMaQr(BigDecimal soTien) {
+        // Nội dung CK: không dấu, ngắn (nhiều ngân hàng giới hạn ~25 ký tự) → dùng làm mã giao dịch đối soát
+        return taoMaQr(soTien, "VF" + ngauNhien(8));
+    }
+
+    /** Như trên nhưng nội dung chuyển khoản do mình đặt (đơn online: mã đơn hàng để shop đối soát). */
+    public Map<String, Object> taoMaQr(BigDecimal soTien, String maThamChieu) {
         if (soTien == null || soTien.signum() <= 0) throw new BadRequestException("Số tiền chuyển khoản phải lớn hơn 0");
         long amount = soTien.setScale(0, RoundingMode.HALF_UP).longValueExact();
-
-        // Nội dung CK: không dấu, ngắn (nhiều ngân hàng giới hạn ~25 ký tự) → dùng làm mã giao dịch đối soát
-        String maThamChieu = "VF" + ngauNhien(8);
 
         String qrUrl = UriComponentsBuilder.fromUriString(baseUrl)
                 .pathSegment(bankBin + "-" + accountNo + "-" + template + ".png")

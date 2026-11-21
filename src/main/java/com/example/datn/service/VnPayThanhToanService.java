@@ -47,9 +47,14 @@ public class VnPayThanhToanService {
     private final HoaDonRepository hoaDonRepo;
     private final ChiTietThanhToanRepository thanhToanRepo;
     private final LichSuHoaDonRepository lichSuRepo;
+    private final ThanhToanOnlineService thanhToanOnline;
 
     /** Kết quả xử lý dữ liệu VNPay gửi về; rspCode/message dùng trả lời IPN đúng chuẩn VNPay. */
-    public record KetQua(String rspCode, String message, boolean thanhCong, String maHoaDon) {}
+    public record KetQua(String rspCode, String message, boolean thanhCong, String maHoaDon, boolean donOnline) {
+        public KetQua(String rspCode, String message, boolean thanhCong, String maHoaDon) {
+            this(rspCode, message, thanhCong, maHoaDon, false);
+        }
+    }
 
     // ─────────────────────────────────────────────── Tạo giao dịch
 
@@ -78,9 +83,16 @@ public class VnPayThanhToanService {
             log.warn("VNPay: sai chữ ký, TxnRef={}", p.get("vnp_TxnRef"));
             return new KetQua("97", "Invalid Checksum", false, p.get("vnp_TxnRef"));
         }
-        String maHoaDon = p.get("vnp_TxnRef");
+        String thamChieu = p.get("vnp_TxnRef");
+        String maHoaDon = thamChieu;
         HoaDonEntity hd = maHoaDon == null ? null : hoaDonRepo.findByMaHoaDonForUpdate(maHoaDon).orElse(null);
+        if (hd == null && thamChieu != null && thamChieu.matches("^[A-Z]+\\d+R\\d+$")) {
+            // Đơn online thanh toán lại: vnp_TxnRef = <mã đơn>R2, R3...
+            maHoaDon = thamChieu.replaceFirst("R\\d+$", "");
+            hd = hoaDonRepo.findByMaHoaDonForUpdate(maHoaDon).orElse(null);
+        }
         if (hd == null) return new KetQua("01", "Order not found", false, maHoaDon);
+        if (hd.laDonOnline()) return thanhToanOnline.xuLyVnPay(hd, thamChieu, p);
 
         ChiTietThanhToanEntity tt = thanhToanRepo
                 .findFirstByHoaDon_IdAndHinhThuc_MaHinhThucOrderByIdDesc(hd.getId(), MA_HINH_THUC).orElse(null);
@@ -101,7 +113,7 @@ public class VnPayThanhToanService {
                         maHoaDon, p.get("vnp_TransactionNo"));
             }
             return new KetQua("02", "Order already confirmed",
-                    tt.getTrangThai() != null && tt.getTrangThai() == TT_THANH_CONG, maHoaDon);
+                    tt.getTrangThai() != null && tt.getTrangThai() == TT_THANH_CONG, maHoaDon, hd.laDonOnline());
         }
 
         if (hd.getTrangThai() != null && hd.getTrangThai() == HD_DA_HUY) {
@@ -112,8 +124,9 @@ public class VnPayThanhToanService {
                 log.error("VNPay: hóa đơn {} ĐÃ HỦY nhưng khách thanh toán thành công (mã GD {}) — cần hoàn tiền cho khách!",
                         maHoaDon, p.get("vnp_TransactionNo"));
             }
-            return new KetQua("02", "Order already confirmed", false, maHoaDon);
+            return new KetQua("02", "Order already confirmed", false, maHoaDon, hd.laDonOnline());
         }
+
 
         if (thanhCong) {
             tt.setTrangThai(TT_THANH_CONG);
@@ -158,6 +171,10 @@ public class VnPayThanhToanService {
         if (tt.getTrangThai() == null || tt.getTrangThai() != TT_CHO) {
             throw new BadRequestException(tt.getTrangThai() != null && tt.getTrangThai() == TT_THANH_CONG
                     ? "Khách đã thanh toán thành công — không thể hủy!" : "Giao dịch đã được hủy trước đó");
+        }
+        if (hd.laDonOnline()) {           // đơn online quá hạn VNPay → hủy + trả hàng về giỏ
+            thanhToanOnline.huyChoThanhToan(hoaDonId, lyDo, email);
+            return;
         }
         tt.setTrangThai(TT_THAT_BAI);
         thanhToanRepo.save(tt);

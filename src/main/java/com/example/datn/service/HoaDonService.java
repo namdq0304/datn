@@ -189,6 +189,8 @@ public class HoaDonService {
                 .orElseThrow(() -> new NotFoundException("Hình thức thanh toán không tồn tại hoặc đã khóa"));
         if (VnPayThanhToanService.MA_HINH_THUC.equals(hinhThuc.getMaHinhThuc()))
             throw new BadRequestException("VNPay chỉ thanh toán qua cổng VNPay ở màn Bán hàng POS");
+        if (hd.laDonOnline() && cu == CHO_THANH_TOAN)
+            throw new BadRequestException("Đơn online đang chờ khách thanh toán trước — dùng nút \"Xác nhận đã nhận chuyển khoản\" (VietQR) hoặc chờ VNPay");
 
         BigDecimal thanhTien = nz(hd.getThanhTien());
         BigDecimal daTra = tongDaThanhToan(hoaDonId);
