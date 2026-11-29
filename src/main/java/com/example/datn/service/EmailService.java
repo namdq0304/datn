@@ -38,7 +38,8 @@ public class EmailService {
     /** Gửi email chứa mã OTP. Ném IllegalStateException nếu SMTP lỗi. */
     public void guiOtp(String toEmail, String maOtp, String mucDich, int phutHetHan) {
         if (!daCauHinh()) {
-            log.warn("[DEV] Chưa cấu hình email SMTP — OTP {} cho {} là: {}", mucDich, toEmail, maOtp);
+            log.warn("[DEV] Chưa cấu hình email SMTP — OTP {} cho {} là: {}"
+                    + "  (đặt biến môi trường MAIL_USERNAME + MAIL_PASSWORD để gửi mail thật)", mucDich, toEmail, maOtp);
             return;
         }
         String html = """

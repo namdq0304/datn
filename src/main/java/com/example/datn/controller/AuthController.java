@@ -51,6 +51,17 @@ public class AuthController {
     @Autowired
     private OtpService otpService;
 
+    @Autowired
+    private com.example.datn.service.EmailService emailService;
+
+    /** Thông báo sau khi "gửi" OTP — chưa cấu hình SMTP thì nói rõ mã chỉ nằm trong log backend. */
+    private String thongBaoDaGuiOtp(String thongBaoThat) {
+        return emailService.daCauHinh()
+                ? thongBaoThat
+                : "[DEV] Server chưa cấu hình email (MAIL_USERNAME / MAIL_PASSWORD) nên KHÔNG gửi mail thật. "
+                  + "Mã OTP được in trong log backend (dòng \"[DEV] Chưa cấu hình email SMTP\").";
+    }
+
     // =========================================================================
     // I. PHẦN DÀNH CHO NHÂN VIÊN / QUẢN TRỊ (ADMIN & NHÂN VIÊN)
     // =========================================================================
@@ -271,7 +282,7 @@ public class AuthController {
         otpService.guiOtp(em, OtpService.DANG_KY);
         return ResponseEntity.ok(Map.of(
                 "success", true,
-                "message", "Đã gửi mã OTP tới " + em + ". Vui lòng kiểm tra hộp thư (cả mục Spam).",
+                "message", thongBaoDaGuiOtp("Đã gửi mã OTP tới " + em + ". Vui lòng kiểm tra hộp thư (cả mục Spam)."),
                 "choGuiLaiGiay", otpService.getChoGuiLaiGiay()));
     }
 
@@ -335,7 +346,7 @@ public class AuthController {
         }
         return ResponseEntity.ok(Map.of(
                 "success", true,
-                "message", "Nếu email đã đăng ký, mã OTP đã được gửi tới hộp thư của bạn (kiểm tra cả mục Spam).",
+                "message", thongBaoDaGuiOtp("Nếu email đã đăng ký, mã OTP đã được gửi tới hộp thư của bạn (kiểm tra cả mục Spam)."),
                 "choGuiLaiGiay", otpService.getChoGuiLaiGiay()));
     }
 
