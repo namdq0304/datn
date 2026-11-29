@@ -1,102 +1,7 @@
 /* =============================================================================
-   DỮ LIỆU MẪU + SỬA TAG — cửa hàng giày thể thao
-   Chạy SAU migration_the_thao.sql → migration_gia.sql → migration_sale.sql. Chạy lại nhiều lần vẫn an toàn.
-
-   1. Sửa tag sai của sản phẩm có sẵn: chất liệu, giới tính, giá lỗi, ẩn sản phẩm test
-   2. Thêm màu còn thiếu (Trắng đang bị tắt, thêm Cam / Vàng neon)
-   3. Thêm sản phẩm mẫu cho môn đang trống / ít hàng (bóng rổ, cầu lông, bóng đá)
-      + biến thể size/màu/tồn kho + ảnh + thuộc tính theo môn
-   4. Gán ảnh cho sản phẩm có sẵn chưa có ảnh
-
-   Ảnh: Wikimedia Commons (giấy phép tự do CC BY / CC BY-SA / CC0), đã copy sẵn vào
-   datn/uploads/images/mau-*.jpg. Nguồn + tác giả + giấy phép: uploads/images/NGUON_ANH_MAU.md
-   (CC BY / BY-SA bắt buộc ghi công tác giả khi dùng công khai).
-
-   Chạy:  sqlcmd -S localhost -U sa -P <mk> -d VibeFlowDB -C -f 65001 -i seed_du_lieu_mau.sql
+   03 — SẢN PHẨM MẪU (tự chạy khi khởi động, DB trống). Gộp từ seed_du_lieu_mau.sql mục 3 + 4.
+   Dùng danh mục / thương hiệu / màu / size / thuộc tính đã nạp ở 01_co_ban.sql.
    ============================================================================= */
-SET NOCOUNT ON;
-SET QUOTED_IDENTIFIER ON;   -- sqlcmd mặc định OFF; cần ON khi bảng có filtered index
-SET XACT_ABORT ON;
-
-IF OBJECT_ID('dbo.THUOC_TINH') IS NULL
-BEGIN
-    RAISERROR(N'Chưa chạy migration_the_thao.sql (thiếu bảng THUOC_TINH) — dừng.', 16, 1);
-    SET NOEXEC ON;
-END
-GO
-
-/* Sao lưu trước khi sửa (chỉ lần đầu) */
-IF OBJECT_ID('dbo.SAN_PHAM_BAK_SEED') IS NULL SELECT * INTO dbo.SAN_PHAM_BAK_SEED FROM dbo.SAN_PHAM;
-IF OBJECT_ID('dbo.CHI_TIET_SAN_PHAM_BAK_SEED') IS NULL SELECT * INTO dbo.CHI_TIET_SAN_PHAM_BAK_SEED FROM dbo.CHI_TIET_SAN_PHAM;
-GO
-
-BEGIN TRAN;
-
-DECLARE @MESH INT    = (SELECT TOP 1 id FROM dbo.CHAT_LIEU WHERE ten_chat_lieu = N'Vải lưới Mesh' AND trang_thai = 1);
-DECLARE @DA_TH INT   = (SELECT TOP 1 id FROM dbo.CHAT_LIEU WHERE ten_chat_lieu = N'Da tổng hợp' AND trang_thai = 1);
-DECLARE @DA_THAT INT = (SELECT TOP 1 id FROM dbo.CHAT_LIEU WHERE ten_chat_lieu = N'Da thật' AND trang_thai = 1);
-DECLARE @CANVAS INT  = (SELECT TOP 1 id FROM dbo.CHAT_LIEU WHERE ten_chat_lieu = N'Vải Canvas' AND trang_thai = 1);
-DECLARE @PRIME INT   = (SELECT TOP 1 id FROM dbo.CHAT_LIEU WHERE ten_chat_lieu = N'Primeknit' AND trang_thai = 1);
-DECLARE @FLY INT     = (SELECT TOP 1 id FROM dbo.CHAT_LIEU WHERE ten_chat_lieu = N'Flyknit' AND trang_thai = 1);
-DECLARE @KNIT INT    = (SELECT TOP 1 id FROM dbo.CHAT_LIEU WHERE ten_chat_lieu = N'Vải dệt kim' AND trang_thai = 1);
-DECLARE @SUEDE INT   = (SELECT TOP 1 id FROM dbo.CHAT_LIEU WHERE ten_chat_lieu LIKE N'Da lộn%' AND trang_thai = 1);
-DECLARE @MICRO INT   = (SELECT TOP 1 id FROM dbo.CHAT_LIEU WHERE ten_chat_lieu = N'Da microfiber' AND trang_thai = 1);
-
-/* ---------- 1a. Chất liệu thân giày sai so với mẫu thật ---------- */
--- Chỉ sửa những sản phẩm có tên khớp mẫu đã biết; sản phẩm admin tự tạo khác không đụng tới
-UPDATE dbo.SAN_PHAM SET chat_lieu_id = CASE
-        WHEN ten_san_pham LIKE N'%Air Force 1%' OR ten_san_pham LIKE N'%Superstar%'
-          OR ten_san_pham LIKE N'%Jordan 1%' THEN @DA_THAT
-        WHEN ten_san_pham LIKE N'%Suede%' OR ten_san_pham LIKE N'%New Balance 574%' THEN @SUEDE
-        WHEN ten_san_pham LIKE N'%Ultraboost%' THEN @PRIME
-        WHEN ten_san_pham LIKE N'%Chuck Taylor%' OR ten_san_pham LIKE N'%Old Skool%' THEN @CANVAS
-        WHEN ten_san_pham LIKE N'%Free 2025%' THEN @KNIT
-        WHEN ten_san_pham LIKE N'%Air Trainer 1%' THEN @DA_TH
-        WHEN ten_san_pham LIKE N'%Revolution%' OR ten_san_pham LIKE N'%Metcon%' OR ten_san_pham LIKE N'%Flyer Runner%'
-          OR ten_san_pham LIKE N'%Adizero%' OR ten_san_pham LIKE N'%Adistar%' OR ten_san_pham LIKE N'%Duramo%'
-          OR ten_san_pham LIKE N'%Runfalcon%' OR ten_san_pham LIKE N'%Pegasus%' OR ten_san_pham LIKE N'%Journey Run%'
-          OR ten_san_pham LIKE N'%MC Trainer%' OR ten_san_pham LIKE N'%Alpha Trainer%' THEN @MESH
-        ELSE chat_lieu_id END
- WHERE ten_san_pham LIKE N'%Air Force 1%' OR ten_san_pham LIKE N'%Superstar%' OR ten_san_pham LIKE N'%Jordan 1%'
-    OR ten_san_pham LIKE N'%Suede%' OR ten_san_pham LIKE N'%New Balance 574%' OR ten_san_pham LIKE N'%Ultraboost%'
-    OR ten_san_pham LIKE N'%Chuck Taylor%' OR ten_san_pham LIKE N'%Old Skool%' OR ten_san_pham LIKE N'%Free 2025%'
-    OR ten_san_pham LIKE N'%Air Trainer 1%' OR ten_san_pham LIKE N'%Revolution%' OR ten_san_pham LIKE N'%Metcon%'
-    OR ten_san_pham LIKE N'%Flyer Runner%' OR ten_san_pham LIKE N'%Adizero%' OR ten_san_pham LIKE N'%Adistar%'
-    OR ten_san_pham LIKE N'%Duramo%' OR ten_san_pham LIKE N'%Runfalcon%' OR ten_san_pham LIKE N'%Pegasus%'
-    OR ten_san_pham LIKE N'%Journey Run%' OR ten_san_pham LIKE N'%MC Trainer%' OR ten_san_pham LIKE N'%Alpha Trainer%';
--- Giày trẻ em (GS) dùng da tổng hợp
-UPDATE dbo.SAN_PHAM SET chat_lieu_id = @DA_TH WHERE ten_san_pham LIKE N'%(GS)%';
-
-/* ---------- 1b. Giới tính: các mẫu unisex kinh điển đang gắn "Nam" ---------- */
-UPDATE dbo.SAN_PHAM SET gioi_tinh = 2
- WHERE gioi_tinh = 0
-   AND (ten_san_pham LIKE N'%Air Force 1%' OR ten_san_pham LIKE N'%Chuck Taylor%' OR ten_san_pham LIKE N'%Superstar%'
-     OR ten_san_pham LIKE N'%Suede%' OR ten_san_pham LIKE N'%574%' OR ten_san_pham LIKE N'%Old Skool%'
-     OR ten_san_pham LIKE N'%Ultraboost%' OR ten_san_pham LIKE N'%Air Max%' OR ten_san_pham LIKE N'%Revolution%');
-
-/* ---------- 1c. Giá lỗi: biến thể giá < 1.000đ (vd 3,19đ — nhập thiếu "000.000") ---------- */
-UPDATE dbo.CHI_TIET_SAN_PHAM SET gia_ban = gia_ban * 1000000
- WHERE gia_ban IS NOT NULL AND gia_ban > 0 AND gia_ban < 1000;
-UPDATE dbo.CHI_TIET_SAN_PHAM SET gia_nhap = gia_nhap * 1000000
- WHERE gia_nhap IS NOT NULL AND gia_nhap > 0 AND gia_nhap < 1000;
-
-/* ---------- 1d. Ẩn sản phẩm test khỏi web khách (không xoá — vẫn thấy trong admin, đơn cũ không ảnh hưởng) ---------- */
-UPDATE dbo.SAN_PHAM SET trang_thai = 0
- WHERE trang_thai = 1
-   AND (ten_san_pham LIKE N'Test %' OR ten_san_pham IN (N'Nice 1111', N'LFNSfrwq', N'nike kkk', N'MAPM', N'MDVL'));
-
-/* ---------- 2. Màu ---------- */
-UPDATE dbo.MAU_SAC SET trang_thai = 1, ma_hex = '#FFFFFF' WHERE ten_mau = N'Trắng' AND ISNULL(trang_thai, 0) = 0;
-IF NOT EXISTS (SELECT 1 FROM dbo.MAU_SAC WHERE ten_mau = N'Cam')
-    INSERT dbo.MAU_SAC (ma_mau, ten_mau, ma_hex, trang_thai) VALUES ('MS_CAM', N'Cam', '#F97316', 1);
-IF NOT EXISTS (SELECT 1 FROM dbo.MAU_SAC WHERE ten_mau = N'Vàng neon')
-    INSERT dbo.MAU_SAC (ma_mau, ten_mau, ma_hex, trang_thai) VALUES ('MS_VANG_NEON', N'Vàng neon', '#D9F99D', 1);
-
-COMMIT;
-GO
-
-/* ---------- 3. Sản phẩm mẫu cho môn còn trống / ít hàng ---------- */
-BEGIN TRAN;
 DECLARE @sp INT;
 IF NOT EXISTS (SELECT 1 FROM dbo.THUONG_HIEU WHERE ten_thuong_hieu = N'AND1')
     INSERT dbo.THUONG_HIEU (ma_thuong_hieu, ten_thuong_hieu, mo_ta, trang_thai) VALUES ('AND1', N'AND1', N'Mỹ — giày và trang phục bóng rổ đường phố', 1);
@@ -738,11 +643,9 @@ SELECT @sp, t.id, g.id FROM dbo.THUOC_TINH t JOIN dbo.GIA_TRI_THUOC_TINH g ON g.
  WHERE t.ma_thuoc_tinh = 'CO_GIAY' AND g.ma_gia_tri IN ('THAP')
    AND NOT EXISTS (SELECT 1 FROM dbo.SAN_PHAM_THUOC_TINH x WHERE x.san_pham_id = @sp AND x.thuoc_tinh_id = t.id);
 
-COMMIT;
 GO
 
 /* ---------- 4. Ảnh cho sản phẩm có sẵn đang chưa có ảnh (khớp theo mã sản phẩm) ---------- */
-BEGIN TRAN;
 DECLARE @sp INT;
 
 -- SP001: Nike Air Force 1
@@ -789,12 +692,4 @@ BEGIN
                 CASE WHEN EXISTS (SELECT 1 FROM dbo.HINH_ANH WHERE san_pham_id = @sp AND anh_chinh = 1 AND trang_thai = 1) THEN 0 ELSE 1 END, 1);
 END
 
-COMMIT;
 GO
-
-/* ---------- Kết quả ---------- */
-SELECT dm.thu_tu, dm.ten_danh_muc,
-       (SELECT COUNT(*) FROM dbo.SAN_PHAM sp WHERE sp.danh_muc_id = dm.id AND sp.trang_thai = 1) AS dang_ban,
-       (SELECT COUNT(*) FROM dbo.SAN_PHAM sp WHERE sp.danh_muc_id = dm.id AND sp.trang_thai = 1
-           AND NOT EXISTS (SELECT 1 FROM dbo.HINH_ANH h WHERE h.san_pham_id = sp.id AND h.trang_thai = 1)) AS chua_co_anh
-  FROM dbo.DANH_MUC dm WHERE dm.trang_thai = 1 ORDER BY dm.thu_tu;
