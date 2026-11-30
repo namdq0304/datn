@@ -44,6 +44,7 @@ public class BanHangService {
     private final VietQrService vietQrService;
     private final MaHoaDonGenerator maHoaDonGenerator;
     private final GiaService giaService;
+    private final LichSuHoaDonRepository lichSuRepo;
 
     /** Ngưỡng tồn kho thấp hiển thị cảnh báo trên dashboard. */
     private static final int NGUONG_TON_THAP = 10;
@@ -273,6 +274,16 @@ public class BanHangService {
                 .trangThai(vnpay ? 0 : 1)   // 0 = đang chờ VNPay, 1 = đã nhận tiền
                 .build());
 
+        // ── 6b. Lịch sử trạng thái (timeline ở Quản lý hóa đơn) ──
+        LocalDateTime now = LocalDateTime.now();
+        ghiLichSu(hd, nhanVienId, null, 0,
+                vnpay ? "Tạo hóa đơn bán tại quầy - chờ khách thanh toán VNPay" : "Tạo hóa đơn bán tại quầy", now);
+        if (!vnpay) {
+            ghiLichSu(hd, nhanVienId, 0, 3, "Thanh toán đủ " + thanhTien.stripTrailingZeros().toPlainString()
+                    + "đ bằng " + hinhThuc.getTenHinhThuc()
+                    + (maGiaoDich != null ? " - mã GD " + maGiaoDich : ""), now);
+        }
+
         // ── 7. Trả bill K80 ──
         Map<String, Object> bill = buildBill(hd, dongHang);
         bill.put("phuongThuc", hinhThuc.getTenHinhThuc());
@@ -282,6 +293,11 @@ public class BanHangService {
         bill.put("maGiaoDich", maGiaoDich);
         bill.put("maKhuyenMai", khuyenMai == null ? null : khuyenMai.getMaKhuyenMai());
         return bill;
+    }
+
+    private void ghiLichSu(HoaDonEntity hd, Long nhanVienId, Integer cu, Integer moi, String lyDo, LocalDateTime luc) {
+        lichSuRepo.save(LichSuHoaDonEntity.builder().hoaDon(hd).nhanVienId(nhanVienId)
+                .trangThaiCu(cu).trangThaiMoi(moi).lyDo(lyDo).thoiGian(luc).build());
     }
 
     /** Mã QR VietQR cho số tiền cần thu (POS chuyển khoản). */
@@ -540,6 +556,11 @@ public class BanHangService {
         bill.put("kenh", "Bán tại quầy (POS)");
         bill.put("nhanVienId", hd.getNhanVienId());
         bill.put("khachHangId", hd.getKhachHangId());
+        // Tên + SĐT khách (in trên bill) — khách lẻ thì null
+        if (hd.getKhachHangId() != null) khachHangRepo.findById(hd.getKhachHangId()).ifPresent(kh -> {
+            bill.put("tenKhachHang", kh.getHoTen());
+            bill.put("sdtKhachHang", kh.getSdt());
+        });
         bill.put("danhSach", lines);
         bill.put("tongTien", hd.getTongTien());
         bill.put("tienGiam", hd.getTienGiam());

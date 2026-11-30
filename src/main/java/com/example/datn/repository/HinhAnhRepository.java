@@ -42,4 +42,18 @@ public interface HinhAnhRepository extends JpaRepository<HinhAnhEntity, Integer>
         ORDER BY h.anhChinh DESC, h.id ASC
         """)
     List<AnhDaiDien> findAnhDaiDien(@Param("ids") Collection<Integer> ids);
+
+    /** Ảnh đại diện theo id sản phẩm (Long) — ưu tiên ảnh chính rồi ảnh cũ nhất; lấy dòng đầu mỗi sản phẩm. */
+    @Query("""
+        SELECT h.sanPham.id AS sanPhamId, h.urlAnh AS urlAnh
+        FROM HinhAnhEntity h
+        WHERE h.sanPham.id IN :ids AND h.trangThai = true
+        ORDER BY h.anhChinh DESC, h.id ASC
+        """)
+    List<AnhDaiDienSp> findAnhDaiDienSanPham(@Param("ids") Collection<Long> ids);
+
+    interface AnhDaiDienSp {
+        Long getSanPhamId();
+        String getUrlAnh();
+    }
 }

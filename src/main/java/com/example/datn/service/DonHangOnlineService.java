@@ -47,6 +47,7 @@ public class DonHangOnlineService {
     private final GiaService giaService;
     private final PhiVanChuyenService phiVanChuyenService;
     private final ThanhToanOnlineService thanhToanOnline;
+    private final KhuyenMaiService khuyenMaiService;
 
     @Transactional
     public KetQuaDatHang datHang(DatHangOnlineRequest req, String ipKhach) {
@@ -111,6 +112,14 @@ public class DonHangOnlineService {
                     + String.format("%,.0f", tong).replace(',', '.') + "đ). Vui lòng kiểm tra lại giỏ hàng trước khi đặt.");
         }
 
+        // ── Voucher: khóa dòng + kiểm tra hợp lệ + trừ 1 lượt (hủy đơn → HoaDonService.huyHoaDon hoàn lượt)
+        KhuyenMaiEntity khuyenMai = null;
+        BigDecimal tienGiam = BigDecimal.ZERO;
+        if (!trim(req.maKhuyenMai()).isEmpty()) {
+            khuyenMai = khuyenMaiService.apDung(req.maKhuyenMai(), tong);
+            tienGiam = khuyenMaiService.tinhTienGiam(khuyenMai, tong);
+        }
+
         // ── Phí vận chuyển (server tự tính: bảng phí theo vùng hoặc báo giá GHN; freeship theo tiền hàng)
         int soDoi = soLuongTheoId.values().stream().mapToInt(Integer::intValue).sum();
         var phi = phiVanChuyenService.tinh(tinhNhan, phuongNhan, tong, soDoi);
@@ -120,16 +129,19 @@ public class DonHangOnlineService {
                     + String.format("%,.0f", phiShip).replace(',', '.') + "đ). Vui lòng kiểm tra lại trước khi đặt.");
         }
 
-        thanhToanOnline.kiemTraTruocKhiDat(pt, tong.add(phiShip));
+        // Ngưỡng freeship xét theo tiền hàng trước giảm giá; khách trả = tiền hàng - giảm giá + phí ship
+        BigDecimal thanhTien = tong.subtract(tienGiam).add(phiShip);
+        thanhToanOnline.kiemTraTruocKhiDat(pt, thanhTien);
         int trangThaiDau = traTruoc ? HoaDonService.CHO_THANH_TOAN : HoaDonService.CHO_XAC_NHAN;
 
         HoaDonEntity hd = hoaDonRepo.save(HoaDonEntity.builder()
                 .maHoaDon(maHoaDonGenerator.sinh(MaHoaDonGenerator.PREFIX_ONLINE))
                 .khachHangId(kh.getId())
                 .tongTien(tong)
-                .tienGiam(BigDecimal.ZERO)
+                .khuyenMaiId(khuyenMai == null ? null : khuyenMai.getId())
+                .tienGiam(tienGiam)
                 .phiVanChuyen(phiShip)
-                .thanhTien(tong.add(phiShip))
+                .thanhTien(thanhTien)
                 .trangThai(trangThaiDau)
                 .loaiHoaDon(HoaDonEntity.LOAI_ONLINE)
                 .tenNguoiNhan(ten)
@@ -148,7 +160,8 @@ public class DonHangOnlineService {
         gioHangRepo.clearByKhachHang(khIdInt);
         lichSuRepo.save(LichSuHoaDonEntity.builder().hoaDon(hd).trangThaiCu(null)
                 .trangThaiMoi(trangThaiDau)
-                .lyDo(traTruoc ? "Khách đặt hàng online - chờ thanh toán " + ThanhToanOnlineService.tenPhuongThuc(pt) : "Khách đặt hàng online")
+                .lyDo((traTruoc ? "Khách đặt hàng online - chờ thanh toán " + ThanhToanOnlineService.tenPhuongThuc(pt) : "Khách đặt hàng online")
+                        + (khuyenMai == null ? "" : " - voucher " + khuyenMai.getMaKhuyenMai()))
                 .thoiGian(LocalDateTime.now()).build());
 
         // Trả trước: ghi giao dịch chờ + link VNPay / mã VietQR (lỗi → rollback cả đơn, không giữ hàng)

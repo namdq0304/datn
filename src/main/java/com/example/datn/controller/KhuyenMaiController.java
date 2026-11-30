@@ -2,6 +2,7 @@ package com.example.datn.controller;
 
 import com.example.datn.dto.khuyenmai.KhuyenMaiRequest;
 import com.example.datn.entity.KhuyenMaiEntity;
+import com.example.datn.security.PublicApi;
 import com.example.datn.service.KhuyenMaiService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -21,8 +22,8 @@ import java.util.Map;
  * POST  /api/khuyen-mai                         → tạo (ADMIN)
  * PUT   /api/khuyen-mai/{id}                    → cập nhật (ADMIN)
  * PATCH /api/khuyen-mai/{id}/trang-thai         → bật / tắt (ADMIN)
- * GET   /api/khuyen-mai/kha-dung?tongTien=      → mã đang hiệu lực + tiền giảm dự kiến (POS)
- * GET   /api/khuyen-mai/kiem-tra?ma=&tongTien=  → kiểm tra 1 mã (POS)
+ * GET   /api/khuyen-mai/kha-dung?tongTien=      → mã đang hiệu lực + tiền giảm dự kiến (POS + khách, công khai)
+ * GET   /api/khuyen-mai/kiem-tra?ma=&tongTien=  → kiểm tra 1 mã (POS + khách, công khai)
  */
 @RestController
 @RequestMapping("/khuyen-mai")
@@ -38,11 +39,16 @@ public class KhuyenMaiController {
         return service.danhSach();
     }
 
+    // Công khai: giỏ hàng / trang thanh toán của khách cũng dùng (chỉ đọc, không trừ lượt)
+    @PublicApi
+    @PreAuthorize("permitAll()")
     @GetMapping("/kha-dung")
     public List<Map<String, Object>> khaDung(@RequestParam(defaultValue = "0") BigDecimal tongTien) {
         return service.khaDung(tongTien);
     }
 
+    @PublicApi
+    @PreAuthorize("permitAll()")
     @GetMapping("/kiem-tra")
     public Map<String, Object> kiemTra(@RequestParam String ma, @RequestParam BigDecimal tongTien) {
         return service.kiemTra(ma, tongTien);

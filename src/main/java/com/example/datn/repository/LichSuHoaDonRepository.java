@@ -8,4 +8,6 @@ import java.util.List;
 public interface LichSuHoaDonRepository extends JpaRepository<LichSuHoaDonEntity, Integer> {
 
     List<LichSuHoaDonEntity> findByHoaDon_IdOrderByThoiGianDesc(Integer hoaDonId);
+
+    List<LichSuHoaDonEntity> findByHoaDon_IdOrderByIdAsc(Integer hoaDonId);
 }

@@ -21,5 +21,7 @@ public record DatHangOnlineRequest(
         @Size(max = 100) String tinhThanh,
         @Size(max = 100) String phuongXa,
         /** Phí ship khách đang thấy — lệch phí server tính → báo lại (null = không kiểm) */
-        java.math.BigDecimal phiVanChuyenDuKien
+        java.math.BigDecimal phiVanChuyenDuKien,
+        /** Mã khuyến mãi / voucher (null = không dùng). Tiền giảm do server tính — FE chỉ gửi mã */
+        @Size(max = 50, message = "Mã khuyến mãi tối đa 50 ký tự") String maKhuyenMai
 ) {}
