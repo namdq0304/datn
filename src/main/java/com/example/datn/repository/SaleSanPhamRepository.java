@@ -27,6 +27,14 @@ public interface SaleSanPhamRepository extends JpaRepository<SaleSanPhamEntity, 
        """)
     List<SaleSanPhamEntity> tatCaDangChay(@Param("now") LocalDateTime now);
 
+    /** Quy tắc chặt: sản phẩm đã có sale khác CHƯA KẾT THÚC (bất kể bật / tắt) chưa. */
+    @Query("""
+       SELECT COUNT(s) > 0 FROM SaleSanPhamEntity s
+       WHERE s.sanPhamId = :sanPhamId AND s.id <> :boQuaId AND s.ngayKetThuc > :now
+       """)
+    boolean conSaleChuaKetThuc(@Param("sanPhamId") Long sanPhamId, @Param("now") LocalDateTime now,
+                               @Param("boQuaId") Long boQuaId);
+
     /** Có sale khác (đang bật) trùng khoảng thời gian không. */
     @Query("""
        SELECT COUNT(s) > 0 FROM SaleSanPhamEntity s

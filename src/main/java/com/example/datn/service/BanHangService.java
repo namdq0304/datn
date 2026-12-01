@@ -57,13 +57,20 @@ public class BanHangService {
      * Chỉ trả sản phẩm đang bán có biến thể đã có giá; giá/tồn tính trên các biến thể đó.
      */
     @Transactional(readOnly = true)
+    /** Bộ lọc nâng cao màn POS: size / màu / khoảng giá (cùng 1 biến thể) + giới tính (0 nam, 1 nữ, 2 unisex, 3 trẻ em). */
+    public record LocNangCao(Long kichThuocId, Long mauSacId, BigDecimal minPrice, BigDecimal maxPrice, Integer gioiTinh) {
+        public static final LocNangCao KHONG = new LocNangCao(null, null, null, null, null);
+    }
+
     public Map<String, Object> sanPhamBanHang(String q, Integer danhMucId, Integer thuongHieuId,
-                                              boolean conHang, int page, int size) {
+                                              boolean conHang, boolean dangSale, LocNangCao loc, int page, int size) {
+        if (loc == null) loc = LocNangCao.KHONG;
         size = Math.min(Math.max(size, 1), 100);
         page = Math.max(page, 0);
         String tuKhoa = q == null ? "" : q.trim();
 
-        var result = sanPhamRepo.findBanHang(tuKhoa, danhMucId, thuongHieuId, conHang,
+        var result = sanPhamRepo.findBanHang(tuKhoa, danhMucId, thuongHieuId, conHang, dangSale, LocalDateTime.now(),
+                loc.kichThuocId(), loc.mauSacId(), loc.minPrice(), loc.maxPrice(), loc.gioiTinh(),
                 org.springframework.data.domain.PageRequest.of(page, size,
                         Sort.by(Sort.Direction.DESC, "ngayTao").and(Sort.by(Sort.Direction.DESC, "id"))));
 
@@ -122,8 +129,10 @@ public class BanHangService {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", ct.getId());
             m.put("maChiTiet", ct.getMaChiTiet());
+            m.put("mauSacId", ct.getMauSac().getId());
             m.put("tenMau", ct.getMauSac().getTenMau());
             m.put("maHex", ct.getMauSac().getMaHex());
+            m.put("kichThuocId", ct.getKichThuoc().getId());
             m.put("tenKichThuoc", ct.getKichThuoc().getTenKichThuoc());
             m.put("soLuong", ct.getSoLuong() == null ? 0 : ct.getSoLuong());
             // Bản này giá nằm ở biến thể (SanPhamEntity không có cột giá)

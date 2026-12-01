@@ -15,7 +15,11 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.*;
 
-/** Sale theo từng sản phẩm: tạo / sửa / bật-tắt / kết thúc sớm, kèm kiểm tra không trùng lịch, không bán lỗ. */
+/**
+ * Sale theo từng sản phẩm: tạo / sửa / bật-tắt / kết thúc sớm, kèm kiểm tra không bán lỗ.
+ * Quy tắc chặt: mỗi sản phẩm chỉ có TỐI ĐA 1 sale chưa kết thúc (đang chạy, sắp diễn ra, hoặc đang tắt nhưng chưa hết hạn).
+ * Muốn tạo sale mới phải "Kết thúc ngay" sale cũ — sale đã kết thúc giữ lại làm lịch sử.
+ */
 @Service
 @RequiredArgsConstructor
 public class SaleSanPhamService {
@@ -46,6 +50,7 @@ public class SaleSanPhamService {
     public Map<String, Object> tao(Map<String, Object> body) {
         Long sanPhamId = soLong(body.get("sanPhamId"));
         if (sanPhamId == null || !sanPhamRepo.existsById(sanPhamId.intValue())) throw new NotFoundException("Không tìm thấy sản phẩm!");
+        khoaSanPham(sanPhamId);
         SaleSanPhamEntity s = SaleSanPhamEntity.builder().sanPhamId(sanPhamId).trangThai(true)
                 .nguoiTao(GiaService.nguoiHienTai()).build();
         gan(s, body);
@@ -56,6 +61,7 @@ public class SaleSanPhamService {
     @Transactional
     public Map<String, Object> sua(Long id, Map<String, Object> body) {
         SaleSanPhamEntity s = tim(id);
+        khoaSanPham(s.getSanPhamId());
         if (!s.getNgayKetThuc().isAfter(LocalDateTime.now())) throw new BadRequestException("Sale đã kết thúc, không sửa được — hãy tạo sale mới.");
         gan(s, body);
         kiemTra(s);
@@ -65,6 +71,7 @@ public class SaleSanPhamService {
     @Transactional
     public Map<String, Object> doiTrangThai(Long id, boolean bat) {
         SaleSanPhamEntity s = tim(id);
+        if (bat) khoaSanPham(s.getSanPhamId());
         s.setTrangThai(bat);
         if (bat) kiemTra(s);
         return toMap(repo.save(s), giaBanCacBienThe(s.getSanPhamId()));
@@ -107,11 +114,15 @@ public class SaleSanPhamService {
         s.setNgayKetThuc(den);
     }
 
-    /** Không trùng lịch với sale khác đang bật; giá sau sale không thấp hơn giá nhập của biến thể nào. */
+    private void khoaSanPham(Long sanPhamId) {
+        sanPhamRepo.khoaDeGhi(sanPhamId).orElseThrow(() -> new NotFoundException("Không tìm thấy sản phẩm!"));
+    }
+
+    /** Mỗi sản phẩm tối đa 1 sale chưa kết thúc; giá sau sale không thấp hơn giá nhập của biến thể nào. */
     private void kiemTra(SaleSanPhamEntity s) {
-        if (Boolean.TRUE.equals(s.getTrangThai())
-                && repo.trungThoiGian(s.getSanPhamId(), s.getNgayBatDau(), s.getNgayKetThuc(), s.getId() == null ? -1L : s.getId())) {
-            throw new BadRequestException("Sản phẩm đã có chương trình sale khác trong khoảng thời gian này!");
+        if (repo.conSaleChuaKetThuc(s.getSanPhamId(), LocalDateTime.now(), s.getId() == null ? -1L : s.getId())) {
+            throw new BadRequestException("Sản phẩm đã có 1 chương trình sale chưa kết thúc — mỗi sản phẩm chỉ được 1 sale. "
+                    + "Hãy \"Kết thúc ngay\" sale cũ trước khi tạo sale mới.");
         }
         List<SanPhamChiTietEntity> bienThe = chiTietRepo.findActiveBySanPham(s.getSanPhamId());
         if (bienThe.isEmpty()) throw new BadRequestException("Sản phẩm chưa có biến thể nào để sale!");

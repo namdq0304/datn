@@ -45,4 +45,11 @@ public class SanPhamDTO {
     private Long tongBan;      // tổng số lượng đã bán — dùng cho sản phẩm hot
     private Integer gioiTinh;  // 0=nam, 1=nữ, 2=unisex, 3=trẻ em (null coi như unisex)
     private String urlAnhChinh; // ảnh chính từ bảng HINH_ANH
+
+    // ── Chỉ đọc (màn Quản lý sản phẩm): giá tổng hợp từ các biến thể đang bán ──
+    private BigDecimal giaMin;        // giá bán thấp nhất (chưa trừ sale)
+    private BigDecimal giaMax;        // giá bán cao nhất (chưa trừ sale)
+    private BigDecimal giaMinSale;    // sau sale đang chạy (null nếu không có sale)
+    private BigDecimal giaMaxSale;
+    private Long soBienTheChuaGia;    // số biến thể đang bán nhưng chưa nhập giá
 }

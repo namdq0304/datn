@@ -418,13 +418,25 @@ public class SanPhamController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
             @RequestParam(defaultValue = "") String q,
-            @RequestParam(required = false) Integer thuongHieuId) {
+            @RequestParam(required = false) Integer thuongHieuId,
+            @RequestParam(defaultValue = "false") boolean dangSale,
+            @RequestParam(required = false) Integer danhMucId,
+            @RequestParam(required = false) Integer gioiTinh,
+            @RequestParam(required = false) Long kichThuocId,
+            @RequestParam(required = false) Long mauSacId,
+            @RequestParam(required = false) BigDecimal minPrice,
+            @RequestParam(required = false) BigDecimal maxPrice,
+            @RequestParam(name = "tonKho", defaultValue = "") String locTonKho,
+            @RequestParam(required = false) Boolean trangThai) {
 
         size = Math.min(Math.max(size, 1), 100);
+        if (!List.of("", "low", "out").contains(locTonKho)) locTonKho = "";
+        boolean locBienThe = kichThuocId != null || mauSacId != null || minPrice != null || maxPrice != null;
         page = Math.max(page, 0);
 
         Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "ngayTao"));
-        Page<SanPhamEntity> result = sanPhamRepository.findWithPaging(q.trim(), thuongHieuId, pageable);
+        Page<SanPhamEntity> result = sanPhamRepository.findWithPaging(q.trim(), thuongHieuId, dangSale, java.time.LocalDateTime.now(),
+                danhMucId, gioiTinh, locBienThe, kichThuocId, mauSacId, minPrice, maxPrice, locTonKho, trangThai, pageable);
 
         List<SanPhamEntity> items = result.getContent();
         List<Long> ids = items.stream().map(SanPhamEntity::getId).toList();
@@ -440,9 +452,36 @@ public class SanPhamController {
 
         }
 
+        // Giá: khoảng giá các biến thể đang bán + giá sau sale đang chạy; ảnh chính (ưu tiên ảnh chính, rồi ảnh cũ nhất)
+        Map<Long, SanPhamChiTietRepository.GiaQuanTri> gia = new HashMap<>();
+        Map<Long, String> anh = new HashMap<>();
+        Map<Long, com.example.datn.entity.SaleSanPhamEntity> sale = Map.of();
+        if (!ids.isEmpty()) {
+            chiTietRepository.giaQuanTri(ids).forEach(g -> gia.put(g.getSanPhamId(), g));
+            hinhAnhRepository.findAnhDaiDien(ids.stream().map(Long::intValue).toList())
+                    .forEach(h -> anh.putIfAbsent(h.getSanPhamId().longValue(), h.getUrlAnh()));
+            sale = giaService.saleDangChay(ids);
+        }
+        final Map<Long, com.example.datn.entity.SaleSanPhamEntity> saleMap = sale;
+
         List<SanPhamDTO> content = items.stream().map(e -> {
             SanPhamDTO dto = toDTO(e);
             dto.setTongTonKho(tonKho.getOrDefault(e.getId(), 0L));
+            dto.setUrlAnhChinh(anh.get(e.getId()));
+            var g = gia.get(e.getId());
+            if (g != null) {
+                dto.setGiaMin(g.getGiaMin());
+                dto.setGiaMax(g.getGiaMax());
+                dto.setGiaBan(g.getGiaMin());   // tương thích code cũ đọc p.giaBan
+                dto.setSoBienTheChuaGia(g.getSoChuaGia() == null ? 0L : g.getSoChuaGia());
+                var s = saleMap.get(e.getId());
+                if (s != null && g.getGiaMin() != null) {
+                    dto.setGiaMinSale(com.example.datn.service.GiaService.giaHieuLuc(g.getGiaMin(), s));
+                    dto.setGiaMaxSale(com.example.datn.service.GiaService.giaHieuLuc(g.getGiaMax(), s));
+                }
+            } else {
+                dto.setSoBienTheChuaGia(0L);
+            }
             return dto;
         }).toList();
 

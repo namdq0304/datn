@@ -55,10 +55,12 @@ public class SanPhamChiTietController {
     @GetMapping("/san-pham/{sanPhamId}")
     @Transactional(readOnly = true)
     public ResponseEntity<List<SanPhamChiTietDTO>> getBySanPham(@PathVariable Long sanPhamId,
+                                                                @RequestParam(defaultValue = "false") boolean tatCa,
                                                                 Authentication auth) {
         boolean admin = isAdmin(auth);
         var sale = giaService.saleDangChay(sanPhamId).orElse(null);
-        return ResponseEntity.ok(repo.findActiveBySanPham(sanPhamId).stream()
+        var list = admin && tatCa ? repo.findAllBySanPhamQuanTri(sanPhamId) : repo.findActiveBySanPham(sanPhamId);
+        return ResponseEntity.ok(list.stream()
                 .map(e -> toDTO(e, admin, sale)).toList());
     }
 
@@ -99,7 +101,7 @@ public class SanPhamChiTietController {
     public ResponseEntity<Map<String, Object>> createBulk(@Valid @RequestBody ChiTietBulkRequest req) {
 
         // 1. Tra cứu sản phẩm và màu
-        SanPhamEntity sp = sanPhamRepo.findByIdAndTrangThaiTrue(req.getSanPhamId())
+        SanPhamEntity sp = sanPhamRepo.findById(req.getSanPhamId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy sản phẩm"));
 
         MauSacEntity mau = mauSacRepo.findByIdAndTrangThaiTrue(req.getMauSacId())
@@ -118,7 +120,8 @@ public class SanPhamChiTietController {
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy size"));
 
             // Đã có biến thể (sản phẩm + màu + size) thì bỏ qua
-            if (repo.existsBySanPham_IdAndMauSac_IdAndKichThuoc_IdAndTrangThaiTrue(
+            // Đã có (kể cả đang ngừng bán) thì bỏ qua — bật lại biến thể cũ thay vì tạo trùng
+            if (repo.existsBySanPham_IdAndMauSac_IdAndKichThuoc_Id(
                     sp.getId(), mau.getId(), size.getId())) {
                 skipped.add(size.getTenKichThuoc());
                 continue;
@@ -156,7 +159,7 @@ public class SanPhamChiTietController {
     public ResponseEntity<SanPhamChiTietDTO> update(@PathVariable Long id,
                                                     @Valid @RequestBody ChiTietUpdateRequest req) {
 
-        SanPhamChiTietEntity e = repo.findByIdAndTrangThaiTrue(id)
+        SanPhamChiTietEntity e = repo.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy biến thể"));
 
         // Kiểm tra giá trước khi gán, dùng sản phẩm của chính biến thể này
@@ -230,6 +233,7 @@ public class SanPhamChiTietController {
             @RequestParam(defaultValue = "false") boolean chuaCoGia,
             @RequestParam(required = false) Boolean conBan,
             @RequestParam(defaultValue = "moi_nhat") String sort,
+            @RequestParam(required = false) Long sanPhamId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
             Authentication auth) {
@@ -246,7 +250,7 @@ public class SanPhamChiTietController {
             default -> org.springframework.data.domain.Sort.by("id").descending();
         };
         var result = repo.quanLy(q.trim(), conBan, danhMucId, thuongHieuId, mauSacId, kichThuocId, tonKho, NGUONG_SAP_HET,
-                giaMin, giaMax, chuaCoGia, org.springframework.data.domain.PageRequest.of(page, size, order));
+                giaMin, giaMax, chuaCoGia, sanPhamId, org.springframework.data.domain.PageRequest.of(page, size, order));
 
         List<Long> spIds = result.getContent().stream().map(c -> c.getSanPham().getId()).distinct().toList();
         var saleMap = giaService.saleDangChay(spIds);
@@ -346,7 +350,21 @@ public class SanPhamChiTietController {
         catch (NumberFormatException e) { throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Số tiền không hợp lệ: " + v); }
     }
 
-    // ── Xóa mềm ──
+    /** Bật / tắt bán 1 biến thể (thay cho xóa — giữ lịch sử hoá đơn, tồn kho; bật lại được). body: { trangThai: true|false } */
+    @PatchMapping("/{id}/trang-thai")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Transactional
+    public ResponseEntity<SanPhamChiTietDTO> doiTrangThai(@PathVariable Long id, @RequestBody Map<String, Object> body,
+                                                          Authentication auth) {
+        Object v = body == null ? null : body.get("trangThai");
+        if (!(v instanceof Boolean bat)) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Thiếu trangThai (true / false)");
+        SanPhamChiTietEntity e = repo.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy biến thể"));
+        e.setTrangThai(bat);
+        return ResponseEntity.ok(toDTO(repo.save(e), isAdmin(auth)));
+    }
+
+    // ── Xóa mềm (không còn nút trên giao diện — dùng bật / tắt bán) ──
     @DeleteMapping("/{id}")
     @Transactional
     public ResponseEntity<Void> delete(@PathVariable Long id) {

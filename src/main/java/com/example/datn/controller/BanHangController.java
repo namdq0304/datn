@@ -49,9 +49,16 @@ public class BanHangController {
             @RequestParam(required = false) Integer danhMucId,
             @RequestParam(required = false) Integer thuongHieuId,
             @RequestParam(defaultValue = "false") boolean conHang,
+            @RequestParam(defaultValue = "false") boolean dangSale,
+            @RequestParam(required = false) Long kichThuocId,
+            @RequestParam(required = false) Long mauSacId,
+            @RequestParam(required = false) java.math.BigDecimal minPrice,
+            @RequestParam(required = false) java.math.BigDecimal maxPrice,
+            @RequestParam(required = false) Integer gioiTinh,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "12") int size) {
-        return ResponseEntity.ok(banHangService.sanPhamBanHang(q, danhMucId, thuongHieuId, conHang, page, size));
+        var loc = new com.example.datn.service.BanHangService.LocNangCao(kichThuocId, mauSacId, minPrice, maxPrice, gioiTinh);
+        return ResponseEntity.ok(banHangService.sanPhamBanHang(q, danhMucId, thuongHieuId, conHang, dangSale, loc, page, size));
     }
 
     @GetMapping("/san-pham/{sanPhamId}/bien-the")

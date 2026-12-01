@@ -39,7 +39,13 @@ public interface SanPhamRepository extends JpaRepository<SanPhamEntity, Integer>
            WHERE s.trangThai = true
              AND EXISTS (SELECT c.id FROM SanPhamChiTietEntity c
                          WHERE c.sanPham = s AND c.trangThai = true AND c.giaBan IS NOT NULL
-                           AND (:conHang = false OR c.soLuong > 0))
+                           AND (:conHang = false OR c.soLuong > 0)
+                           AND (:kichThuocId IS NULL OR c.kichThuoc.id = :kichThuocId)
+                           AND (:mauSacId    IS NULL OR c.mauSac.id    = :mauSacId)
+                           AND (:minPrice    IS NULL OR c.giaBan >= :minPrice)
+                           AND (:maxPrice    IS NULL OR c.giaBan <= :maxPrice))
+             AND (:gioiTinh IS NULL OR s.gioiTinh = :gioiTinh
+                  OR (s.gioiTinh = 2 AND (:gioiTinh = 0 OR :gioiTinh = 1)))
              AND (:q = ''
                   OR LOWER(s.tenSanPham) LIKE LOWER(CONCAT('%', :q, '%'))
                   OR LOWER(s.maSanPham)  LIKE LOWER(CONCAT('%', :q, '%'))
@@ -48,25 +54,68 @@ public interface SanPhamRepository extends JpaRepository<SanPhamEntity, Integer>
                                AND LOWER(c2.maChiTiet) = LOWER(:q)))
              AND (:danhMucId    IS NULL OR s.danhMucId    = :danhMucId)
              AND (:thuongHieuId IS NULL OR s.thuongHieuId = :thuongHieuId)
+             AND (:dangSale = false OR EXISTS (SELECT x.id FROM SaleSanPhamEntity x
+                         WHERE x.sanPhamId = s.id AND x.trangThai = true
+                           AND x.ngayBatDau <= :now AND x.ngayKetThuc > :now))
            """)
     Page<SanPhamEntity> findBanHang(
             @Param("q") String q,
             @Param("danhMucId") Integer danhMucId,
             @Param("thuongHieuId") Integer thuongHieuId,
             @Param("conHang") boolean conHang,
+            @Param("dangSale") boolean dangSale,
+            @Param("now") java.time.LocalDateTime now,
+            @Param("kichThuocId") Long kichThuocId,
+            @Param("mauSacId") Long mauSacId,
+            @Param("minPrice") java.math.BigDecimal minPrice,
+            @Param("maxPrice") java.math.BigDecimal maxPrice,
+            @Param("gioiTinh") Integer gioiTinh,
             Pageable pageable);
 
-    /** Phân trang — tìm kiếm kết hợp với lọc thương hiệu */
+    /** Khoá dòng sản phẩm (SQL Server: UPDLOCK) — tuần tự hoá thao tác tạo / bật sale của cùng sản phẩm. */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT s FROM SanPhamEntity s WHERE s.id = :id")
+    java.util.Optional<SanPhamEntity> khoaDeGhi(@Param("id") Long id);
+
+    /** Phân trang màn Quản lý sản phẩm — gồm cả sản phẩm ngừng bán (trangThai = null: tất cả) */
     @Query("""
            SELECT s FROM SanPhamEntity s
-           WHERE s.trangThai = true
+           WHERE (:trangThai IS NULL OR s.trangThai = :trangThai)
              AND (:q = '' OR LOWER(s.tenSanPham) LIKE LOWER(CONCAT('%', :q, '%'))
                          OR LOWER(s.maSanPham)   LIKE LOWER(CONCAT('%', :q, '%')))
              AND (:thuongHieuId IS NULL OR s.thuongHieuId = :thuongHieuId)
+             AND (:dangSale = false OR EXISTS (SELECT x.id FROM SaleSanPhamEntity x
+                         WHERE x.sanPhamId = s.id AND x.trangThai = true
+                           AND x.ngayBatDau <= :now AND x.ngayKetThuc > :now))
+             AND (:danhMucId IS NULL OR s.danhMucId = :danhMucId)
+             AND (:gioiTinh IS NULL OR s.gioiTinh = :gioiTinh
+                  OR (s.gioiTinh = 2 AND (:gioiTinh = 0 OR :gioiTinh = 1)))
+             AND (:locBienThe = false OR EXISTS (SELECT c.id FROM SanPhamChiTietEntity c
+                         WHERE c.sanPham = s AND c.trangThai = true
+                           AND (:kichThuocId IS NULL OR c.kichThuoc.id = :kichThuocId)
+                           AND (:mauSacId    IS NULL OR c.mauSac.id    = :mauSacId)
+                           AND (:minPrice    IS NULL OR c.giaBan >= :minPrice)
+                           AND (:maxPrice    IS NULL OR c.giaBan <= :maxPrice)))
+             AND (:tonKho = ''
+                  OR (:tonKho = 'out' AND NOT EXISTS (SELECT c2.id FROM SanPhamChiTietEntity c2
+                                                      WHERE c2.sanPham = s AND c2.trangThai = true AND c2.soLuong > 0))
+                  OR (:tonKho = 'low' AND (SELECT COALESCE(SUM(c3.soLuong), 0) FROM SanPhamChiTietEntity c3
+                                           WHERE c3.sanPham = s AND c3.trangThai = true) BETWEEN 1 AND 10))
            """)
     Page<SanPhamEntity> findWithPaging(
             @Param("q") String q,
             @Param("thuongHieuId") Integer thuongHieuId,
+            @Param("dangSale") boolean dangSale,
+            @Param("now") java.time.LocalDateTime now,
+            @Param("danhMucId") Integer danhMucId,
+            @Param("gioiTinh") Integer gioiTinh,
+            @Param("locBienThe") boolean locBienThe,
+            @Param("kichThuocId") Long kichThuocId,
+            @Param("mauSacId") Long mauSacId,
+            @Param("minPrice") java.math.BigDecimal minPrice,
+            @Param("maxPrice") java.math.BigDecimal maxPrice,
+            @Param("tonKho") String tonKho,
+            @Param("trangThai") Boolean trangThai,
             Pageable pageable);
 
     /** Public — danh sách sản phẩm đang bán (không cần đăng nhập) */
