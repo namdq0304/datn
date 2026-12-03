@@ -17,7 +17,7 @@ public interface HoaDonChiTietRepository extends JpaRepository<HoaDonChiTietEnti
            SELECT COALESCE(SUM(ct.soLuong), 0)
            FROM HoaDonChiTietEntity ct
            WHERE ct.hoaDon.ngayTao >= :tu AND ct.hoaDon.ngayTao < :den
-             AND ct.hoaDon.trangThai NOT IN (0, 6, 7)
+             AND ct.hoaDon.trangThai NOT IN (0, 4, 6, 7)
            """)
     Long tongSoLuongXuatKho(@Param("tu") LocalDateTime tu, @Param("den") LocalDateTime den);
 
@@ -31,14 +31,14 @@ public interface HoaDonChiTietRepository extends JpaRepository<HoaDonChiTietEnti
                   COALESCE(SUM(CASE WHEN ct.giaVon IS NULL THEN 1 ELSE 0 END), 0)
            FROM HoaDonChiTietEntity ct
            WHERE ct.hoaDon.ngayTao >= :tu AND ct.hoaDon.ngayTao < :den
-             AND ct.hoaDon.trangThai NOT IN (0, 6, 7)
+             AND ct.hoaDon.trangThai NOT IN (0, 4, 6, 7)
            """)
     List<Object[]> tongHopGiaVon(@Param("tu") LocalDateTime tu, @Param("den") LocalDateTime den);
 
     /** Tổng tiền giảm (voucher) của các hoá đơn hợp lệ trong kỳ. */
     @Query("""
            SELECT COALESCE(SUM(h.tienGiam), 0) FROM HoaDonEntity h
-           WHERE h.ngayTao >= :tu AND h.ngayTao < :den AND h.trangThai NOT IN (0, 6, 7)
+           WHERE h.ngayTao >= :tu AND h.ngayTao < :den AND h.trangThai NOT IN (0, 4, 6, 7)
            """)
     java.math.BigDecimal tongTienGiam(@Param("tu") LocalDateTime tu, @Param("den") LocalDateTime den);
 
@@ -51,7 +51,7 @@ public interface HoaDonChiTietRepository extends JpaRepository<HoaDonChiTietEnti
                   SUM(ct.thanhTien)
            FROM HoaDonChiTietEntity ct
            WHERE ct.hoaDon.ngayTao >= :tu AND ct.hoaDon.ngayTao < :den
-             AND ct.hoaDon.trangThai NOT IN (0, 6, 7)
+             AND ct.hoaDon.trangThai NOT IN (0, 4, 6, 7)
            GROUP BY ct.chiTietSanPham.sanPham.id, ct.chiTietSanPham.sanPham.tenSanPham
            ORDER BY SUM(ct.soLuong) DESC
            """)

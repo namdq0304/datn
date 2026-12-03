@@ -18,7 +18,7 @@ public interface HoaDonRepository extends JpaRepository<HoaDonEntity, Integer> {
            SELECT COALESCE(SUM(h.thanhTien), 0), COUNT(h)
            FROM HoaDonEntity h
            WHERE h.ngayTao >= :tu AND h.ngayTao < :den
-             AND h.trangThai NOT IN (0, 6, 7)
+             AND h.trangThai NOT IN (0, 4, 6, 7)
            """)
     Object[] tongHopTheoKy(@Param("tu") LocalDateTime tu, @Param("den") LocalDateTime den);
 
@@ -27,7 +27,7 @@ public interface HoaDonRepository extends JpaRepository<HoaDonEntity, Integer> {
            SELECT COALESCE(SUM(h.thanhTien), 0), COUNT(h)
            FROM HoaDonEntity h
            WHERE h.ngayTao >= :tu AND h.ngayTao < :den
-             AND h.trangThai NOT IN (0, 6, 7)
+             AND h.trangThai NOT IN (0, 4, 6, 7)
            """)
     Object[] tongHopKyTruoc(@Param("tu") LocalDateTime tu, @Param("den") LocalDateTime den);
 
@@ -45,7 +45,7 @@ public interface HoaDonRepository extends JpaRepository<HoaDonEntity, Integer> {
            SELECT COALESCE(SUM(h.thanhTien), 0)
            FROM HoaDonEntity h
            WHERE h.ngayTao >= :tu AND h.ngayTao < :den
-             AND h.trangThai NOT IN (0, 6, 7)
+             AND h.trangThai NOT IN (0, 4, 6, 7)
              AND (h.trangThai <> 3 OR h.loaiHoaDon = 'ONLINE')
            """)
     BigDecimal doanhThuOnline(@Param("tu") LocalDateTime tu, @Param("den") LocalDateTime den);
@@ -56,7 +56,7 @@ public interface HoaDonRepository extends JpaRepository<HoaDonEntity, Integer> {
                   COALESCE(SUM(h.thanh_tien), 0) AS doanhThu
            FROM hoa_don h
            WHERE h.ngay_tao >= :tu AND h.ngay_tao < :den
-             AND h.trang_thai NOT IN (0, 6, 7)
+             AND h.trang_thai NOT IN (0, 4, 6, 7)
            GROUP BY CONVERT(date, h.ngay_tao)
            ORDER BY CONVERT(date, h.ngay_tao)
            """, nativeQuery = true)

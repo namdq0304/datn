@@ -24,7 +24,8 @@ import java.util.stream.Collectors;
  *   0 Chờ thanh toán, 1 Đã thanh toán, 2 Đang chuẩn bị,
  *   3 Đang giao, 4 Giao thất bại, 5 Hoàn thành, 6 Đã hủy, 7 Chờ xác nhận (chỉ đơn online)
  *
- * Đơn online (COD) đi theo ONLINE_TIEP_THEO: 7 → 2 → 3 → 5 (3 → 4 → 3 giao lại); hủy được ở mọi bước trừ 5.
+ * Đơn online (COD) đi theo ONLINE_TIEP_THEO: 7 → 2 → 3 → 5, hoặc 3 → 4 (giao thất bại - hoàn hàng, cộng lại kho,
+ * trạng thái cuối); hủy được trước khi giao (không hủy ở 3, 4, 5).
  * Hoàn thành đơn online yêu cầu đã ghi nhận đủ tiền (COD thu khi giao).
  */
 @Service
@@ -38,8 +39,8 @@ public class HoaDonService {
     private static final Map<Integer, Set<Integer>> ONLINE_TIEP_THEO = Map.of(
             CHO_XAC_NHAN, Set.of(DANG_CHUAN_BI),
             DANG_CHUAN_BI, Set.of(DANG_GIAO),
-            DANG_GIAO, Set.of(HOAN_THANH, GIAO_THAT_BAI),
-            GIAO_THAT_BAI, Set.of(DANG_GIAO));
+            DANG_GIAO, Set.of(HOAN_THANH, GIAO_THAT_BAI));
+    // GIAO_THAT_BAI là trạng thái cuối: hàng đã hoàn về shop + cộng lại tồn kho, không thao tác tiếp được.
 
     private final HoaDonRepository hoaDonRepo;
     private final HoaDonChiTietRepository chiTietRepo;
@@ -131,12 +132,15 @@ public class HoaDonService {
         HoaDonEntity hd = layHoaDon(id);
         int cu = trangThai(hd);
         if (cu == DA_HUY) throw new BadRequestException("Hóa đơn đã hủy");
+        if (cu == GIAO_THAT_BAI) throw new BadRequestException("Đơn đã giao thất bại và hoàn hàng, không thể thao tác tiếp");
         if (hd.laDonOnline()) {
             if (!ONLINE_TIEP_THEO.getOrDefault(cu, Set.of()).contains(moi))
                 throw new BadRequestException("Không thể chuyển đơn online từ \"" + tenTrangThai(cu)
                         + "\" sang \"" + tenTrangThai(moi) + "\"");
             if (moi == HOAN_THANH) ghiNhanTienCodConLai(hd);
+            if (moi == GIAO_THAT_BAI) hoanKhoVaKhuyenMai(hd);
         } else {
+            if (moi == GIAO_THAT_BAI) throw new BadRequestException("Trạng thái \"Giao thất bại\" chỉ dùng cho đơn online");
             if (moi == CHO_XAC_NHAN) throw new BadRequestException("Trạng thái \"Chờ xác nhận\" chỉ dùng cho đơn online");
             if (cu == CHO_THANH_TOAN && moi != CHO_THANH_TOAN)
                 throw new BadRequestException("Hóa đơn chưa thanh toán");
@@ -153,10 +157,25 @@ public class HoaDonService {
         HoaDonEntity hd = layHoaDon(id);
         int cu = trangThai(hd);
         if (cu == DA_HUY) throw new BadRequestException("Hóa đơn đã được hủy");
-        if (cu == HOAN_THANH) throw new BadRequestException("Không thể hủy hóa đơn đã hoàn thành");
+        // Hóa đơn tại quầy thanh toán xong lưu trạng thái 3 (quy ước cũ) = đã hoàn thành → cũng không được hủy
+        if (cu == HOAN_THANH || (!hd.laDonOnline() && cu == DANG_GIAO))
+            throw new BadRequestException("Không thể hủy hóa đơn đã hoàn thành");
+        // Đơn online đã bàn giao vận chuyển → không hủy; giao không được thì chuyển "Giao thất bại - Hoàn hàng"
+        if (cu == DANG_GIAO)
+            throw new BadRequestException("Đơn đang giao, không thể hủy. Nếu giao không thành công hãy chuyển \"Giao thất bại - Hoàn hàng\"");
+        if (cu == GIAO_THAT_BAI) throw new BadRequestException("Đơn đã giao thất bại và hoàn hàng, không thể hủy");
 
-        // Hoàn lại tồn kho (khóa dòng theo thứ tự id để không mất cập nhật khi POS đang bán cùng biến thể)
-        List<HoaDonChiTietEntity> dsChiTiet = chiTietRepo.findByHoaDon_Id(id).stream()
+        hoanKhoVaKhuyenMai(hd);
+        hd.setTrangThai(DA_HUY);
+        hoaDonRepo.save(hd);
+        ghiLichSu(hd, timNhanVienId(email), cu, DA_HUY, lyDo == null ? "Hủy hóa đơn" : lyDo);
+        return toResponse(hd, null, null);
+    }
+
+    /** Cộng lại tồn kho các dòng hàng của hóa đơn + trả lại 1 lượt khuyến mãi đã dùng (khi hủy / giao thất bại). */
+    private void hoanKhoVaKhuyenMai(HoaDonEntity hd) {
+        // Khóa dòng theo thứ tự id để không mất cập nhật khi POS đang bán cùng biến thể
+        List<HoaDonChiTietEntity> dsChiTiet = chiTietRepo.findByHoaDon_Id(hd.getId()).stream()
                 .filter(ct -> ct.getChiTietSanPham() != null)
                 .sorted(Comparator.comparing(ct -> ct.getChiTietSanPham().getId()))
                 .toList();
@@ -167,12 +186,7 @@ public class HoaDonService {
             spct.setSoLuong((spct.getSoLuong() == null ? 0 : spct.getSoLuong()) + ct.getSoLuong());
             sanPhamChiTietRepo.save(spct);
         }
-        // Trả lại 1 lượt khuyến mãi đã dùng
         khuyenMaiService.hoanLuot(hd.getKhuyenMaiId());
-        hd.setTrangThai(DA_HUY);
-        hoaDonRepo.save(hd);
-        ghiLichSu(hd, timNhanVienId(email), cu, DA_HUY, lyDo == null ? "Hủy hóa đơn" : lyDo);
-        return toResponse(hd, null, null);
     }
 
     // ─────────────────────────────────────────────── Thanh toán
@@ -183,6 +197,7 @@ public class HoaDonService {
         int cu = trangThai(hd);
         if (cu == DA_HUY) throw new BadRequestException("Hóa đơn đã hủy");
         if (cu == HOAN_THANH) throw new BadRequestException("Hóa đơn đã hoàn thành");
+        if (cu == GIAO_THAT_BAI) throw new BadRequestException("Đơn đã giao thất bại và hoàn hàng");
 
         HinhThucThanhToanEntity hinhThuc = hinhThucRepo.findById(req.hinhThucThanhToanId())
                 .filter(x -> !Boolean.FALSE.equals(x.getTrangThai()))
@@ -257,7 +272,7 @@ public class HoaDonService {
             case DA_THANH_TOAN -> "Đã thanh toán";
             case DANG_CHUAN_BI -> "Đang chuẩn bị";
             case DANG_GIAO -> "Đang giao";
-            case GIAO_THAT_BAI -> "Giao thất bại";
+            case GIAO_THAT_BAI -> "Giao thất bại - Hoàn hàng";
             case HOAN_THANH -> "Hoàn thành";
             case DA_HUY -> "Đã hủy";
             case CHO_XAC_NHAN -> "Chờ xác nhận";
