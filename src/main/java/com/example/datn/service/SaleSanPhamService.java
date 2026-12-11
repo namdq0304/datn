@@ -131,12 +131,6 @@ public class SaleSanPhamService {
             if (s.getLoaiGiam() == SaleSanPhamEntity.LOAI_SO_TIEN && s.getGiaTriGiam().compareTo(ct.getGiaBan()) >= 0) {
                 throw new BadRequestException("Số tiền giảm phải nhỏ hơn giá bán của mọi biến thể (thấp nhất " + vnd(ct.getGiaBan()) + "đ)!");
             }
-            BigDecimal sau = s.apDung(ct.getGiaBan());
-            if (ct.getGiaNhap() != null && sau.compareTo(ct.getGiaNhap()) < 0) {
-                throw new BadRequestException(String.format(
-                        "Giá sau sale của biến thể %s (màu %s, size %s) là %sđ, thấp hơn giá nhập %sđ — không cho bán lỗ.",
-                        ct.getMaChiTiet(), ct.getMauSac().getTenMau(), ct.getKichThuoc().getTenKichThuoc(), vnd(sau), vnd(ct.getGiaNhap())));
-            }
         }
     }
 

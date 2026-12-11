@@ -24,7 +24,6 @@ public class SanPhamChiTietDTO {
     Boolean trangThai;
 
     BigDecimal giaBan;          // giá riêng của biến thể (có thể null)
-    BigDecimal giaNhap;         // chỉ ADMIN mới có giá trị
     BigDecimal giaBanHieuLuc;   // giá khách trả (đã trừ sale theo sản phẩm nếu có)
     BigDecimal giaGocHieuLuc;   // giá bán gốc khi đang sale (giá gạch), null nếu không sale
 }

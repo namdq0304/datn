@@ -59,31 +59,24 @@ public class GiaService {
 
     // ───────────────────────────── Đổi giá ─────────────────────────────
 
-    /** Giá bán ≥ 0 và không thấp hơn giá nhập. */
-    public static void kiemTra(BigDecimal giaBan, BigDecimal giaNhap) {
+    /** Giá bán ≥ 0. (Hệ thống không quản lý giá nhập.) */
+    public static void kiemTra(BigDecimal giaBan) {
         if (giaBan != null && giaBan.signum() < 0) throw new BadRequestException("Giá bán không được âm!");
-        if (giaNhap != null && giaNhap.signum() < 0) throw new BadRequestException("Giá nhập không được âm!");
-        if (giaNhap != null && giaBan != null && giaNhap.compareTo(giaBan) > 0) {
-            throw new BadRequestException("Giá nhập không được lớn hơn giá bán!");
-        }
     }
 
     /**
      * Gán giá mới cho biến thể (chưa save) và ghi lịch sử nếu có thay đổi.
      * @return true nếu có thay đổi
      */
-    public boolean doiGia(SanPhamChiTietEntity ct, BigDecimal giaBan, BigDecimal giaNhap, String lyDo) {
-        kiemTra(giaBan, giaNhap);
-        boolean doi = !bang(ct.getGiaBan(), giaBan) || !bang(ct.getGiaNhap(), giaNhap);
-        if (!doi) return false;
+    public boolean doiGia(SanPhamChiTietEntity ct, BigDecimal giaBan, String lyDo) {
+        kiemTra(giaBan);
+        if (bang(ct.getGiaBan(), giaBan)) return false;
         LichSuGiaEntity ls = LichSuGiaEntity.builder()
                 .giaBanCu(ct.getGiaBan()).giaBanMoi(giaBan)
-                .giaNhapCu(ct.getGiaNhap()).giaNhapMoi(giaNhap)
                 .lyDo(lyDo == null || lyDo.isBlank() ? null : lyDo.trim())
                 .nguoiThayDoi(nguoiHienTai())
                 .build();
         ct.setGiaBan(giaBan);
-        ct.setGiaNhap(giaNhap);
         if (ct.getId() != null) {
             ls.setChiTietSanPhamId(ct.getId());
             lichSuRepo.save(ls);
@@ -93,10 +86,10 @@ public class GiaService {
 
     /** Ghi lịch sử giá khởi tạo cho biến thể vừa tạo (đã có id). */
     public void ghiGiaKhoiTao(SanPhamChiTietEntity ct) {
-        if (ct.getId() == null || (ct.getGiaBan() == null && ct.getGiaNhap() == null)) return;
+        if (ct.getId() == null || ct.getGiaBan() == null) return;
         lichSuRepo.save(LichSuGiaEntity.builder()
                 .chiTietSanPhamId(ct.getId())
-                .giaBanMoi(ct.getGiaBan()).giaNhapMoi(ct.getGiaNhap())
+                .giaBanMoi(ct.getGiaBan())
                 .lyDo("Tạo biến thể")
                 .nguoiThayDoi(nguoiHienTai())
                 .build());

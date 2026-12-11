@@ -132,9 +132,11 @@ public class VnPayThanhToanService {
             tt.setTrangThai(TT_THANH_CONG);
             tt.setMaGiaoDich(p.get("vnp_TransactionNo"));
             thanhToanRepo.save(tt);
-            hd.setTrangThai(HD_POS_HOAN_THANH);
+            // Bán tại quầy → 3 (hoàn thành); tại quầy giao về nhà → 2 (đang chuẩn bị hàng để giao)
+            int sau = HoaDonEntity.LOAI_GIAO_HANG.equals(hd.getLoaiHoaDon()) ? HoaDonService.DANG_CHUAN_BI : HD_POS_HOAN_THANH;
+            hd.setTrangThai(sau);
             hoaDonRepo.save(hd);
-            ghiLichSu(hd, HD_CHO_THANH_TOAN, HD_POS_HOAN_THANH,
+            ghiLichSu(hd, HD_CHO_THANH_TOAN, sau,
                     "VNPay thành công - mã GD " + p.get("vnp_TransactionNo") + " (" + p.get("vnp_BankCode") + ")");
         } else {
             tt.setTrangThai(TT_THAT_BAI);

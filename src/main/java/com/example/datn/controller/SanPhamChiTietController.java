@@ -84,14 +84,13 @@ public class SanPhamChiTietController {
                 .tenKichThuoc(e.getKichThuoc().getTenKichThuoc())
                 .soLuong(e.getSoLuong() == null ? 0 : e.getSoLuong())
                 .giaBan(e.getGiaBan())
-                .giaNhap(admin ? e.getGiaNhap() : null)      // không lộ giá nhập cho nhân viên
                 .giaBanHieuLuc(hieuLuc)
                 .giaGocHieuLuc(dangSale ? e.getGiaBan() : null)
                 .trangThai(e.getTrangThai())
                 .build();
     }
-    private void checkGia(BigDecimal giaBan, BigDecimal giaNhap) {
-        com.example.datn.service.GiaService.kiemTra(giaBan, giaNhap);
+    private void checkGia(BigDecimal giaBan) {
+        com.example.datn.service.GiaService.kiemTra(giaBan);
     }
 
     // ── Thêm nhiều size cho 1 màu ──
@@ -109,7 +108,7 @@ public class SanPhamChiTietController {
 
         // 2. Kiểm tra giá NGAY SAU KHI có sp (cần sp để lấy giá mặc định)
         //    Nếu giá sai thì dừng luôn, chưa lưu gì
-        checkGia(req.getGiaBan(), req.getGiaNhap());
+        checkGia(req.getGiaBan());
 
         List<SanPhamChiTietDTO> created = new ArrayList<>();
         List<String> skipped = new ArrayList<>();
@@ -137,13 +136,11 @@ public class SanPhamChiTietController {
                     .kichThuoc(size)
                     .soLuong(it.getSoLuong())
                     .giaBan(req.getGiaBan())     // null = theo giá sản phẩm
-                    .giaNhap(req.getGiaNhap())
                     .trangThai(true)
                     .build();
 
             SanPhamChiTietEntity saved = repo.save(e);
             giaService.ghiGiaKhoiTao(saved);
-            // true: người gọi là ADMIN (đã được @PreAuthorize chặn), nên trả luôn giá nhập
             created.add(toDTO(saved, true));
         }
 
@@ -163,11 +160,11 @@ public class SanPhamChiTietController {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy biến thể"));
 
         // Kiểm tra giá trước khi gán, dùng sản phẩm của chính biến thể này
-        checkGia(req.getGiaBan(), req.getGiaNhap());
+        checkGia(req.getGiaBan());
 
         e.setSoLuong(req.getSoLuong());
         // Đổi giá qua GiaService → ghi LICH_SU_GIA (hoá đơn cũ đã chụp giá riêng, không bị ảnh hưởng)
-        giaService.doiGia(e, req.getGiaBan(), req.getGiaNhap(), req.getLyDo());
+        giaService.doiGia(e, req.getGiaBan(), req.getLyDo());
 
         return ResponseEntity.ok(toDTO(repo.save(e), true));
     }
@@ -175,8 +172,7 @@ public class SanPhamChiTietController {
     // ── Đổi giá hàng loạt: mọi biến thể của sản phẩm (hoặc 1 màu) ──
     /**
      * PUT /chi-tiet-san-pham/doi-gia
-     * { sanPhamId, mauSacId?, giaBan, giaNhap?, giuGiaNhap?, lyDo }
-     * giuGiaNhap = true (mặc định) → không đổi giá nhập của từng biến thể.
+     * { sanPhamId, mauSacId?, giaBan, lyDo }
      */
     @PutMapping("/doi-gia")
     @PreAuthorize("hasRole('ADMIN')")
@@ -185,8 +181,6 @@ public class SanPhamChiTietController {
         Long sanPhamId = soLong(body.get("sanPhamId"));
         Long mauSacId = soLong(body.get("mauSacId"));
         BigDecimal giaBan = soTien(body.get("giaBan"));
-        BigDecimal giaNhap = soTien(body.get("giaNhap"));
-        boolean giuGiaNhap = !Boolean.FALSE.equals(body.get("giuGiaNhap"));
         String lyDo = body.get("lyDo") == null ? null : String.valueOf(body.get("lyDo"));
         if (sanPhamId == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Thiếu sanPhamId");
         if (giaBan == null || giaBan.signum() <= 0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Giá bán phải lớn hơn 0");
@@ -195,13 +189,7 @@ public class SanPhamChiTietController {
         int doi = 0;
         for (SanPhamChiTietEntity e : repo.findActiveBySanPham(sanPhamId)) {
             if (mauSacId != null && !mauSacId.equals(e.getMauSac().getId())) continue;
-            BigDecimal nhap = giuGiaNhap ? e.getGiaNhap() : giaNhap;
-            if (nhap != null && nhap.compareTo(giaBan) > 0) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, String.format(
-                        "Giá bán mới %sđ thấp hơn giá nhập %sđ của biến thể %s (màu %s, size %s) — không cho bán lỗ. Chưa đổi giá biến thể nào.",
-                        vnd(giaBan), vnd(nhap), e.getMaChiTiet(), e.getMauSac().getTenMau(), e.getKichThuoc().getTenKichThuoc()));
-            }
-            if (giaService.doiGia(e, giaBan, nhap, lyDo)) {
+            if (giaService.doiGia(e, giaBan, lyDo)) {
                 repo.save(e);
                 doi++;
             }
@@ -281,20 +269,18 @@ public class SanPhamChiTietController {
             m.put("tenKichThuoc", c.getKichThuoc().getTenKichThuoc());
             m.put("soLuong", c.getSoLuong() == null ? 0 : c.getSoLuong());
             m.put("giaBan", c.getGiaBan());
-            m.put("giaNhap", admin ? c.getGiaNhap() : null);
             m.put("giaSale", sale != null ? com.example.datn.service.GiaService.giaHieuLuc(c.getGiaBan(), sale) : null);
             m.put("tenSale", sale != null ? sale.getTenChuongTrinh() : null);
             rows.add(m);
         }
 
         List<Object[]> tq = repo.tongQuanKho(NGUONG_SAP_HET);
-        Object[] t = tq.isEmpty() ? new Object[]{0, 0, 0, 0, 0} : tq.get(0);
+        Object[] t = tq.isEmpty() ? new Object[]{0, 0, 0, 0} : tq.get(0);
         Map<String, Object> tongQuan = new LinkedHashMap<>();
         tongQuan.put("tongBienThe", t[0]);
         tongQuan.put("hetHang", t[1]);
         tongQuan.put("sapHet", t[2]);
         tongQuan.put("tongTon", t[3]);
-        if (admin) tongQuan.put("giaTriTonTheoGiaNhap", t[4]);
         tongQuan.put("nguongSapHet", NGUONG_SAP_HET);
 
         Map<String, Object> body = new LinkedHashMap<>();
@@ -323,8 +309,6 @@ public class SanPhamChiTietController {
             m.put("tenKichThuoc", r[3]);
             m.put("giaBanCu", l.getGiaBanCu());
             m.put("giaBanMoi", l.getGiaBanMoi());
-            m.put("giaNhapCu", l.getGiaNhapCu());
-            m.put("giaNhapMoi", l.getGiaNhapMoi());
             m.put("lyDo", l.getLyDo());
             m.put("nguoiThayDoi", l.getNguoiThayDoi());
             m.put("ngayThayDoi", l.getNgayThayDoi());

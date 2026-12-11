@@ -151,7 +151,7 @@ public interface SanPhamChiTietRepository extends JpaRepository<SanPhamChiTietEn
                OR (:tonKho = 'con'     AND COALESCE(c.soLuong, 0) > 0))
           AND (:giaMin IS NULL OR c.giaBan >= :giaMin)
           AND (:giaMax IS NULL OR c.giaBan <= :giaMax)
-          AND (:chuaCoGia = false OR c.giaBan IS NULL OR c.giaNhap IS NULL)
+          AND (:chuaCoGia = false OR c.giaBan IS NULL)
         """;
 
     @Query(value = """
@@ -177,13 +177,12 @@ public interface SanPhamChiTietRepository extends JpaRepository<SanPhamChiTietEn
             @Param("sanPhamId") Long sanPhamId,
             org.springframework.data.domain.Pageable pageable);
 
-    /** Tổng quan kho (biến thể đang bán của sản phẩm đang bán): { tổng biến thể, hết hàng, sắp hết, tổng tồn, giá trị tồn theo giá nhập } */
+    /** Tổng quan kho (biến thể đang bán của sản phẩm đang bán): { tổng biến thể, hết hàng, sắp hết, tổng tồn } */
     @Query("""
         SELECT COUNT(c),
                SUM(CASE WHEN COALESCE(c.soLuong, 0) = 0 THEN 1 ELSE 0 END),
                SUM(CASE WHEN COALESCE(c.soLuong, 0) BETWEEN 1 AND :nguong THEN 1 ELSE 0 END),
-               COALESCE(SUM(c.soLuong), 0),
-               COALESCE(SUM(COALESCE(c.soLuong, 0) * COALESCE(c.giaNhap, 0)), 0)
+               COALESCE(SUM(c.soLuong), 0)
         FROM SanPhamChiTietEntity c
         WHERE c.trangThai = true AND c.sanPham.trangThai = true
         """)

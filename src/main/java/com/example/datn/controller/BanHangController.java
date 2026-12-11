@@ -80,6 +80,16 @@ public class BanHangController {
         return ResponseEntity.ok(banHangService.thanhToan(body, nhanVienId));
     }
 
+    /** Ước tính phí ship đơn giao về nhà: ?tinhThanh=&phuongXa=&tienHang=&soDoi= */
+    @GetMapping("/phi-van-chuyen")
+    public ResponseEntity<com.example.datn.service.PhiVanChuyenService.KetQua> phiVanChuyen(
+            @RequestParam String tinhThanh,
+            @RequestParam(required = false) String phuongXa,
+            @RequestParam(required = false) java.math.BigDecimal tienHang,
+            @RequestParam(defaultValue = "1") int soDoi) {
+        return ResponseEntity.ok(banHangService.uocTinhPhiShip(tinhThanh, phuongXa, tienHang, soDoi));
+    }
+
     // ─────────────────────────────────────────────── VNPay
 
     /**

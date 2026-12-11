@@ -86,8 +86,16 @@ public class HoaDonEntity {
 
     public static final String LOAI_ONLINE = "ONLINE";
     public static final String LOAI_TAI_QUAY = "TAI_QUAY";
+    /** Nhân viên lập tại quầy nhưng giao về nhà khách (POS + giao hàng). */
+    public static final String LOAI_GIAO_HANG = "GIAO_HANG";
 
+    /** Khách tự đặt trên web (khách tự hủy, "đơn của tôi", thanh toán online...). */
     public boolean laDonOnline() {
         return LOAI_ONLINE.equals(loaiHoaDon);
+    }
+
+    /** Đơn có giao hàng (online hoặc tại quầy giao về nhà) → đi theo luồng 2 → 3 → 5 / 4. */
+    public boolean laDonGiaoHang() {
+        return LOAI_ONLINE.equals(loaiHoaDon) || LOAI_GIAO_HANG.equals(loaiHoaDon);
     }
 }

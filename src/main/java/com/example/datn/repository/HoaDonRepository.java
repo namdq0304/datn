@@ -31,12 +31,16 @@ public interface HoaDonRepository extends JpaRepository<HoaDonEntity, Integer> {
            """)
     Object[] tongHopKyTruoc(@Param("tu") LocalDateTime tu, @Param("den") LocalDateTime den);
 
-    /** Doanh thu bán tại quầy (trang_thai = 3, không phải đơn online — đơn online cũng dùng 3 = Đang giao). */
+    /**
+     * Doanh thu bán tại quầy = hóa đơn POS hoàn thành (trang_thai = 3, không phải đơn online/giao hàng — các đơn đó dùng 3 = Đang giao)
+     * + đơn tại quầy giao về nhà (GIAO_HANG) còn hiệu lực (bỏ 0, 4, 6, 7).
+     */
     @Query("""
            SELECT COALESCE(SUM(h.thanhTien), 0)
            FROM HoaDonEntity h
-           WHERE h.ngayTao >= :tu AND h.ngayTao < :den AND h.trangThai = 3
-             AND (h.loaiHoaDon IS NULL OR h.loaiHoaDon <> 'ONLINE')
+           WHERE h.ngayTao >= :tu AND h.ngayTao < :den
+             AND ((h.trangThai = 3 AND (h.loaiHoaDon IS NULL OR h.loaiHoaDon NOT IN ('ONLINE', 'GIAO_HANG')))
+                  OR (h.loaiHoaDon = 'GIAO_HANG' AND h.trangThai NOT IN (0, 4, 6, 7)))
            """)
     BigDecimal doanhThuPos(@Param("tu") LocalDateTime tu, @Param("den") LocalDateTime den);
 
@@ -47,6 +51,7 @@ public interface HoaDonRepository extends JpaRepository<HoaDonEntity, Integer> {
            WHERE h.ngayTao >= :tu AND h.ngayTao < :den
              AND h.trangThai NOT IN (0, 4, 6, 7)
              AND (h.trangThai <> 3 OR h.loaiHoaDon = 'ONLINE')
+             AND (h.loaiHoaDon IS NULL OR h.loaiHoaDon <> 'GIAO_HANG')
            """)
     BigDecimal doanhThuOnline(@Param("tu") LocalDateTime tu, @Param("den") LocalDateTime den);
 

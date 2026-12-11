@@ -133,7 +133,7 @@ public class HoaDonService {
         int cu = trangThai(hd);
         if (cu == DA_HUY) throw new BadRequestException("Hóa đơn đã hủy");
         if (cu == GIAO_THAT_BAI) throw new BadRequestException("Đơn đã giao thất bại và hoàn hàng, không thể thao tác tiếp");
-        if (hd.laDonOnline()) {
+        if (hd.laDonGiaoHang()) {
             if (!ONLINE_TIEP_THEO.getOrDefault(cu, Set.of()).contains(moi))
                 throw new BadRequestException("Không thể chuyển đơn online từ \"" + tenTrangThai(cu)
                         + "\" sang \"" + tenTrangThai(moi) + "\"");
@@ -158,7 +158,7 @@ public class HoaDonService {
         int cu = trangThai(hd);
         if (cu == DA_HUY) throw new BadRequestException("Hóa đơn đã được hủy");
         // Hóa đơn tại quầy thanh toán xong lưu trạng thái 3 (quy ước cũ) = đã hoàn thành → cũng không được hủy
-        if (cu == HOAN_THANH || (!hd.laDonOnline() && cu == DANG_GIAO))
+        if (cu == HOAN_THANH || (!hd.laDonGiaoHang() && cu == DANG_GIAO))
             throw new BadRequestException("Không thể hủy hóa đơn đã hoàn thành");
         // Đơn online đã bàn giao vận chuyển → không hủy; giao không được thì chuyển "Giao thất bại - Hoàn hàng"
         if (cu == DANG_GIAO)
@@ -368,7 +368,7 @@ public class HoaDonService {
         if (ds.isEmpty()) {
             // Hóa đơn cũ (trước khi POS ghi lịch sử): hiện 1 mốc từ ngày tạo + trạng thái hiện tại
             int tt = trangThai(hd);
-            String ten = (!hd.laDonOnline() && tt == DANG_GIAO) ? "Hoàn thành" : tenTrangThai(tt);
+            String ten = (!hd.laDonGiaoHang() && tt == DANG_GIAO) ? "Hoàn thành" : tenTrangThai(tt);
             return List.of(new HoaDonResponse.LichSuResponse(null, null, tt, ten,
                     hd.laDonOnline() ? "Tạo đơn hàng" : "Tạo hóa đơn bán tại quầy", hd.getNgayTao(),
                     hd.getNhanVienId() == null ? null
@@ -377,7 +377,7 @@ public class HoaDonService {
         Map<Long, String> tenNv = new HashMap<>();
         return ds.stream().map(x -> {
             Integer moi = x.getTrangThaiMoi();
-            String ten = moi == null ? "" : (!hd.laDonOnline() && moi == DANG_GIAO) ? "Hoàn thành" : tenTrangThai(moi);
+            String ten = moi == null ? "" : (!hd.laDonGiaoHang() && moi == DANG_GIAO) ? "Hoàn thành" : tenTrangThai(moi);
             String nguoi = x.getNhanVienId() == null ? null : tenNv.computeIfAbsent(x.getNhanVienId(),
                     id -> nhanVienRepo.findById(id).map(NhanVienEntity::getHoTen).orElse(null));
             return new HoaDonResponse.LichSuResponse(x.getId(), x.getTrangThaiCu(), moi, ten,

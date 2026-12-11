@@ -45,6 +45,7 @@ public class BanHangService {
     private final MaHoaDonGenerator maHoaDonGenerator;
     private final GiaService giaService;
     private final LichSuHoaDonRepository lichSuRepo;
+    private final PhiVanChuyenService phiVanChuyenService;
 
     /** Ngưỡng tồn kho thấp hiển thị cảnh báo trên dashboard. */
     private static final int NGUONG_TON_THAP = 10;
@@ -228,12 +229,29 @@ public class BanHangService {
             khuyenMai = khuyenMaiService.apDung(req.maKhuyenMai(), tongTien);
             tienGiam = khuyenMaiService.tinhTienGiam(khuyenMai, tongTien);
         }
-        BigDecimal thanhTien = tongTien.subtract(tienGiam);
+        // ── 2b. Giao về nhà: phí ship (server tự tính; nhân viên có thể nhập tay, vd miễn phí) ──
+        ThanhToanPosRequest.GiaoHang gh = req.giaoHang();
+        boolean giaoHang = gh != null;
+        boolean thuHo = giaoHang && gh.thuHo();
+        if (thuHo && vnpay) throw new BadRequestException("Đơn thu hộ (COD) không thanh toán qua VNPay!");
+        BigDecimal phiShip = BigDecimal.ZERO;
+        String ghiChuPhi = null;
+        if (giaoHang) {
+            int soDoi = soLuongTheoBienThe.values().stream().mapToInt(Integer::intValue).sum();
+            BigDecimal phiHeThong = phiVanChuyenService.tinh(gh.tinhThanh().trim(), gh.phuongXa().trim(), tongTien, soDoi).phiVanChuyen();
+            phiShip = gh.phiVanChuyen() != null ? gh.phiVanChuyen() : phiHeThong;
+            if (phiShip.compareTo(phiHeThong) != 0) {
+                ghiChuPhi = "nhân viên nhập phí ship " + vnd(phiShip) + "đ, hệ thống tính " + vnd(phiHeThong) + "đ";
+            }
+        }
+        BigDecimal thanhTien = tongTien.subtract(tienGiam).add(phiShip);
 
         // ── 3. Kiểm tra tiền theo phương thức ──
         BigDecimal tienKhachDua = null;
         BigDecimal tienThoi = null;
-        if ("TIEN_MAT".equals(phuongThuc)) {
+        if (thuHo) {
+            // COD: shipper thu toàn bộ khi giao → không kiểm tiền tại quầy, chưa ghi nhận thanh toán
+        } else if ("TIEN_MAT".equals(phuongThuc)) {
             tienKhachDua = req.tienKhachDua();
             if (tienKhachDua == null) {
                 throw new BadRequestException("Vui lòng nhập số tiền khách đưa!");
@@ -250,9 +268,10 @@ public class BanHangService {
             throw new BadRequestException("Chuyển khoản: vui lòng tạo mã QR hoặc nhập mã giao dịch!");
         }
 
-        // ── 4. Lưu hóa đơn (3 = POS hoàn thành; VNPay: 0 = chờ thanh toán) ──
+        // ── 4. Lưu hóa đơn (3 = POS hoàn thành; giao hàng: 2 = đang chuẩn bị; VNPay: 0 = chờ thanh toán) ──
         String maHoaDon = maHoaDonGenerator.sinh(MaHoaDonGenerator.PREFIX_POS);
-        HoaDonEntity hd = hoaDonRepo.save(HoaDonEntity.builder()
+        int trangThaiDau = vnpay ? 0 : giaoHang ? HoaDonService.DANG_CHUAN_BI : 3;
+        HoaDonEntity moi = HoaDonEntity.builder()
                 .maHoaDon(maHoaDon)
                 .khachHangId(req.khachHangId())
                 .nhanVienId(nhanVienId)
@@ -260,8 +279,18 @@ public class BanHangService {
                 .tongTien(tongTien)
                 .tienGiam(tienGiam)
                 .thanhTien(thanhTien)
-                .trangThai(vnpay ? 0 : 3)
-                .build());
+                .trangThai(trangThaiDau)
+                .loaiHoaDon(giaoHang ? HoaDonEntity.LOAI_GIAO_HANG : HoaDonEntity.LOAI_TAI_QUAY)
+                .build();
+        if (giaoHang) {
+            moi.setTenNguoiNhan(gh.tenNguoiNhan().trim());
+            moi.setSdtNguoiNhan(gh.sdtNguoiNhan().trim());
+            moi.setDiaChiGiao(String.join(", ", gh.diaChiChiTiet().trim(), gh.phuongXa().trim(), gh.tinhThanh().trim()));
+            moi.setGhiChu(gh.ghiChu() == null || gh.ghiChu().isBlank() ? null : gh.ghiChu().trim());
+            moi.setPhiVanChuyen(phiShip);
+            moi.setPhuongThucThanhToan(thuHo ? "Thanh toán khi nhận hàng (COD)" : hinhThuc.getTenHinhThuc() + " (tại quầy)");
+        }
+        HoaDonEntity hd = hoaDonRepo.save(moi);
         if (vnpay) maGiaoDich = maHoaDon; // = vnp_TxnRef, đổi thành mã GD VNPay khi thanh toán xong
 
         // ── 5. Lưu chi tiết + trừ tồn kho (dòng đã khóa ở bước 1) ──
@@ -274,8 +303,8 @@ public class BanHangService {
             chiTietRepo.save(bt);
         }
 
-        // ── 6. Lưu thanh toán (bảng CHI_TIET_THANH_TOAN) ──
-        thanhToanRepo.save(ChiTietThanhToanEntity.builder()
+        // ── 6. Lưu thanh toán (bảng CHI_TIET_THANH_TOAN) — COD: ghi nhận khi hoàn thành đơn ──
+        if (!thuHo) thanhToanRepo.save(ChiTietThanhToanEntity.builder()
                 .hoaDon(hd)
                 .hinhThuc(hinhThuc)
                 .soTien(thanhTien)
@@ -285,6 +314,18 @@ public class BanHangService {
 
         // ── 6b. Lịch sử trạng thái (timeline ở Quản lý hóa đơn) ──
         LocalDateTime now = LocalDateTime.now();
+        if (giaoHang) {
+            String moTa = "Tạo đơn bán tại quầy - giao về nhà, phí ship " + vnd(phiShip) + "đ"
+                    + (ghiChuPhi == null ? "" : " (" + ghiChuPhi + ")");
+            if (vnpay) {
+                ghiLichSu(hd, nhanVienId, null, 0, catChuoi(moTa + " - chờ khách thanh toán VNPay"), now);
+            } else {
+                ghiLichSu(hd, nhanVienId, null, HoaDonService.DANG_CHUAN_BI, catChuoi(moTa + (thuHo
+                        ? " - thu hộ COD " + vnd(thanhTien) + "đ khi giao"
+                        : " - đã thu đủ " + vnd(thanhTien) + "đ bằng " + hinhThuc.getTenHinhThuc()
+                          + (maGiaoDich != null ? " - mã GD " + maGiaoDich : ""))), now);
+            }
+        } else {
         ghiLichSu(hd, nhanVienId, null, 0,
                 vnpay ? "Tạo hóa đơn bán tại quầy - chờ khách thanh toán VNPay" : "Tạo hóa đơn bán tại quầy", now);
         if (!vnpay) {
@@ -292,16 +333,32 @@ public class BanHangService {
                     + "đ bằng " + hinhThuc.getTenHinhThuc()
                     + (maGiaoDich != null ? " - mã GD " + maGiaoDich : ""), now);
         }
+        }
 
         // ── 7. Trả bill K80 ──
         Map<String, Object> bill = buildBill(hd, dongHang);
-        bill.put("phuongThuc", hinhThuc.getTenHinhThuc());
-        bill.put("maPhuongThuc", hinhThuc.getMaHinhThuc());
+        bill.put("phuongThuc", thuHo ? "Thu hộ (COD)" : hinhThuc.getTenHinhThuc());
+        bill.put("maPhuongThuc", thuHo ? "COD" : hinhThuc.getMaHinhThuc());
         bill.put("tienKhachDua", tienKhachDua);
         bill.put("tienThoi", tienThoi);
         bill.put("maGiaoDich", maGiaoDich);
         bill.put("maKhuyenMai", khuyenMai == null ? null : khuyenMai.getMaKhuyenMai());
         return bill;
+    }
+
+    private static String vnd(BigDecimal v) {
+        return String.format("%,.0f", v == null ? BigDecimal.ZERO : v).replace(',', '.');
+    }
+
+    private static String catChuoi(String s) {
+        return s == null || s.length() <= 255 ? s : s.substring(0, 255);
+    }
+
+    /** Ước tính phí ship cho đơn giao về nhà ở màn POS (chỉ để hiển thị — lúc tạo đơn server tính lại). */
+    public PhiVanChuyenService.KetQua uocTinhPhiShip(String tinhThanh, String phuongXa, BigDecimal tienHang, int soDoi) {
+        if (tinhThanh == null || tinhThanh.isBlank()) throw new BadRequestException("Vui lòng chọn tỉnh / thành phố");
+        return phiVanChuyenService.tinh(tinhThanh.trim(), phuongXa == null ? null : phuongXa.trim(),
+                tienHang == null ? BigDecimal.ZERO : tienHang, Math.max(1, soDoi));
     }
 
     private void ghiLichSu(HoaDonEntity hd, Long nhanVienId, Integer cu, Integer moi, String lyDo, LocalDateTime luc) {
@@ -492,15 +549,6 @@ public class BanHangService {
         kpi.put("aov", aov);
         kpi.put("soDoiXuatKho", soDoiXuatKho);
 
-        // Lợi nhuận gộp = tiền hàng − tiền giảm − giá vốn (giá vốn chụp lúc bán → đổi giá nhập không làm sai số cũ)
-        List<Object[]> gvRows = hoaDonChiTietRepo.tongHopGiaVon(tu, den);
-        Object[] gv = gvRows.isEmpty() ? new Object[]{0, 0, 0} : gvRows.get(0);
-        BigDecimal tienHang = asBigDecimal(gv[0]);
-        BigDecimal giaVon = asBigDecimal(gv[1]);
-        BigDecimal tienGiam = asBigDecimal(hoaDonChiTietRepo.tongTienGiam(tu, den));
-        kpi.put("loiNhuanGop", tienHang.subtract(tienGiam).subtract(giaVon));
-        kpi.put("tongGiaVon", giaVon);
-        kpi.put("soDongThieuGiaVon", asLong(gv[2]));   // dòng bán khi chưa nhập giá vốn → lợi nhuận có thể cao hơn thực tế
         res.put("kpi", kpi);
 
         Map<String, Object> kenh = new LinkedHashMap<>();
@@ -574,6 +622,23 @@ public class BanHangService {
         bill.put("tongTien", hd.getTongTien());
         bill.put("tienGiam", hd.getTienGiam());
         bill.put("thanhTien", hd.getThanhTien());
+        if (HoaDonEntity.LOAI_GIAO_HANG.equals(hd.getLoaiHoaDon())) {
+            bill.put("kenh", "Bán tại quầy - giao về nhà");
+            bill.put("giaoHang", true);
+            bill.put("tenNguoiNhan", hd.getTenNguoiNhan());
+            bill.put("sdtNguoiNhan", hd.getSdtNguoiNhan());
+            bill.put("diaChiGiao", hd.getDiaChiGiao());
+            bill.put("ghiChu", hd.getGhiChu());
+            bill.put("phiVanChuyen", hd.getPhiVanChuyen());
+            bill.put("phuongThuc", hd.getPhuongThucThanhToan());
+            // Tiền shipper cần thu = thành tiền − đã thanh toán thành công
+            BigDecimal daTra = thanhToanRepo.findByHoaDon_Id(hd.getId()).stream()
+                    .filter(t -> t.getTrangThai() != null && t.getTrangThai() == 1)
+                    .map(ChiTietThanhToanEntity::getSoTien).filter(Objects::nonNull)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+            BigDecimal tt = hd.getThanhTien() == null ? BigDecimal.ZERO : hd.getThanhTien();
+            bill.put("thuHo", tt.subtract(daTra).max(BigDecimal.ZERO));
+        }
         return bill;
     }
 

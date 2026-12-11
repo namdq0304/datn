@@ -20,7 +20,6 @@ public class ChiTietBulkRequest {
     @NotNull Integer sanPhamId;
     @NotNull Long mauSacId;
     @DecimalMin("0") BigDecimal giaBan;
-    @DecimalMin("0") BigDecimal giaNhap;
     @NotEmpty @Valid List<Item> items;
 
     @Getter @Setter @NoArgsConstructor @AllArgsConstructor
