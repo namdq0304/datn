@@ -33,14 +33,16 @@ import java.util.stream.Collectors;
 public class HoaDonService {
 
     public static final int CHO_THANH_TOAN = 0, DA_THANH_TOAN = 1, DANG_CHUAN_BI = 2,
-            DANG_GIAO = 3, GIAO_THAT_BAI = 4, HOAN_THANH = 5, DA_HUY = 6, CHO_XAC_NHAN = 7;
+            DANG_GIAO = 3, GIAO_THAT_BAI = 4, HOAN_THANH = 5, DA_HUY = 6, CHO_XAC_NHAN = 7,
+            GIAO_THAT_BAI_KHONG_HOAN = 8;
 
     /** Bước tiếp theo hợp lệ của đơn online (không gồm hủy — hủy đi luồng riêng). */
     private static final Map<Integer, Set<Integer>> ONLINE_TIEP_THEO = Map.of(
             CHO_XAC_NHAN, Set.of(DANG_CHUAN_BI),
             DANG_CHUAN_BI, Set.of(DANG_GIAO),
-            DANG_GIAO, Set.of(HOAN_THANH, GIAO_THAT_BAI));
-    // GIAO_THAT_BAI là trạng thái cuối: hàng đã hoàn về shop + cộng lại tồn kho, không thao tác tiếp được.
+            DANG_GIAO, Set.of(HOAN_THANH, GIAO_THAT_BAI, GIAO_THAT_BAI_KHONG_HOAN));
+    // GIAO_THAT_BAI: hàng hoàn về shop + cộng lại tồn kho, là trạng thái cuối.
+    // GIAO_THAT_BAI_KHONG_HOAN: hàng mất/hư/khách không trả lại, KHÔNG cộng lại kho, là trạng thái cuối.
 
     private final HoaDonRepository hoaDonRepo;
     private final HoaDonChiTietRepository chiTietRepo;
@@ -125,7 +127,7 @@ public class HoaDonService {
     @Transactional
     public HoaDonResponse capNhatTrangThai(Integer id, CapNhatTrangThaiRequest req, String email) {
         int moi = req.trangThai();
-        if (moi < 0 || moi > 7) throw new BadRequestException("Trạng thái hóa đơn không hợp lệ");
+        if (moi < 0 || moi > 8) throw new BadRequestException("Trạng thái hóa đơn không hợp lệ");
         // Chuyển sang "Đã hủy" phải đi qua luồng hủy để hoàn kho
         if (moi == DA_HUY) return huyHoaDon(id, email, req.lyDo());
 
@@ -133,14 +135,17 @@ public class HoaDonService {
         int cu = trangThai(hd);
         if (cu == DA_HUY) throw new BadRequestException("Hóa đơn đã hủy");
         if (cu == GIAO_THAT_BAI) throw new BadRequestException("Đơn đã giao thất bại và hoàn hàng, không thể thao tác tiếp");
+        if (cu == GIAO_THAT_BAI_KHONG_HOAN) throw new BadRequestException("Đơn đã giao thất bại (không hoàn hàng), không thể thao tác tiếp");
         if (hd.laDonGiaoHang()) {
             if (!ONLINE_TIEP_THEO.getOrDefault(cu, Set.of()).contains(moi))
                 throw new BadRequestException("Không thể chuyển đơn online từ \"" + tenTrangThai(cu)
                         + "\" sang \"" + tenTrangThai(moi) + "\"");
             if (moi == HOAN_THANH) ghiNhanTienCodConLai(hd);
             if (moi == GIAO_THAT_BAI) hoanKhoVaKhuyenMai(hd);
+            // GIAO_THAT_BAI_KHONG_HOAN: KHÔNG hoàn kho, chỉ đánh dấu trạng thái cuối
         } else {
             if (moi == GIAO_THAT_BAI) throw new BadRequestException("Trạng thái \"Giao thất bại\" chỉ dùng cho đơn online");
+            if (moi == GIAO_THAT_BAI_KHONG_HOAN) throw new BadRequestException("Trạng thái \"Giao thất bại - Không hoàn hàng\" chỉ dùng cho đơn online");
             if (moi == CHO_XAC_NHAN) throw new BadRequestException("Trạng thái \"Chờ xác nhận\" chỉ dùng cho đơn online");
             if (cu == CHO_THANH_TOAN && moi != CHO_THANH_TOAN)
                 throw new BadRequestException("Hóa đơn chưa thanh toán");
@@ -164,6 +169,7 @@ public class HoaDonService {
         if (cu == DANG_GIAO)
             throw new BadRequestException("Đơn đang giao, không thể hủy. Nếu giao không thành công hãy chuyển \"Giao thất bại - Hoàn hàng\"");
         if (cu == GIAO_THAT_BAI) throw new BadRequestException("Đơn đã giao thất bại và hoàn hàng, không thể hủy");
+        if (cu == GIAO_THAT_BAI_KHONG_HOAN) throw new BadRequestException("Đơn đã giao thất bại (không hoàn hàng), không thể hủy");
 
         hoanKhoVaKhuyenMai(hd);
         hd.setTrangThai(DA_HUY);
@@ -198,6 +204,7 @@ public class HoaDonService {
         if (cu == DA_HUY) throw new BadRequestException("Hóa đơn đã hủy");
         if (cu == HOAN_THANH) throw new BadRequestException("Hóa đơn đã hoàn thành");
         if (cu == GIAO_THAT_BAI) throw new BadRequestException("Đơn đã giao thất bại và hoàn hàng");
+        if (cu == GIAO_THAT_BAI_KHONG_HOAN) throw new BadRequestException("Đơn đã giao thất bại (không hoàn hàng)");
 
         HinhThucThanhToanEntity hinhThuc = hinhThucRepo.findById(req.hinhThucThanhToanId())
                 .filter(x -> !Boolean.FALSE.equals(x.getTrangThai()))
@@ -276,6 +283,7 @@ public class HoaDonService {
             case HOAN_THANH -> "Hoàn thành";
             case DA_HUY -> "Đã hủy";
             case CHO_XAC_NHAN -> "Chờ xác nhận";
+            case GIAO_THAT_BAI_KHONG_HOAN -> "Giao thất bại - Không hoàn hàng";
             default -> String.valueOf(tt);
         };
     }
